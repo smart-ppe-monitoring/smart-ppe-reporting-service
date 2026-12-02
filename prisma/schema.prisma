@@ -55,10 +55,11 @@ model ReportStatistic {
   violationType  String   @map("violation_type") @db.VarChar(50)
   severity       String   @db.VarChar(30)
   statDate       DateTime @map("stat_date") @db.Date
-  totalCount     Int      @default(0) @map("total_count")
-  confirmedCount Int      @default(0) @map("confirmed_count")
-  resolvedCount  Int      @default(0) @map("resolved_count")
-  createdAt      DateTime @default(now()) @map("created_at")
+  totalCount      Int      @default(0) @map("total_count")
+  confirmedCount  Int      @default(0) @map("confirmed_count")
+  resolvedCount   Int      @default(0) @map("resolved_count")
+  falseAlarmCount Int      @default(0) @map("false_alarm_count")
+  createdAt       DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
   @@index([siteId, statDate])

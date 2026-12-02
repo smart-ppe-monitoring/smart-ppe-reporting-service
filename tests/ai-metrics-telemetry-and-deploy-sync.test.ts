@@ -596,7 +596,7 @@ describe("Issue #5: AI p95LatencyMs, e2eAlertLatencyMs, Internal M2M Telemetry &
         {
           id: crypto.randomUUID(),
           email: "metrics-reader@smartppe.local",
-          role: ROLES.SAFETY_OFFICER,
+          role: ROLES.ADMIN,
           permissions: [PERMISSIONS.PPE_AI_METRICS_READ],
           purpose: JWT_PURPOSE.ACCESS,
         },

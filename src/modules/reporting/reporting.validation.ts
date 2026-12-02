@@ -201,6 +201,7 @@ export const cameraStatsFilterSchema = z
 
 export const aiPerformanceFilterSchema = z
   .object({
+    siteId: z.string().uuid("Invalid siteId UUID format").optional(),
     cameraId: z.string().uuid("Invalid cameraId UUID format").optional(),
     startDate: z
       .string()
@@ -430,4 +431,9 @@ export const modelVersionParamSchema = z.object({
 
 export const versionIdParamSchema = z.object({
   versionId: z.string().uuid("Invalid version ID parameter"),
+});
+
+export const ingestStatisticEventSchema = z.object({
+  eventType: z.string().trim().min(1, "eventType is required").max(100),
+  payload: z.record(z.unknown()),
 });

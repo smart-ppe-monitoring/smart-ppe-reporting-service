@@ -182,6 +182,13 @@ describe("Reporting Realtime Fallback, Pagination, MTTR & Export Fixes", () => {
     const repo = new ReportingRepository(mockPrisma);
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async (_url: any, init?: any) => {
+      const urlStr = typeof _url === "string" ? _url : _url?.url || "";
+      if (urlStr.includes("/analytics-summary")) {
+        return new Response(JSON.stringify({ success: false }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       capturedAuthHeaders.push(init?.headers?.Authorization);
       return new Response(
         JSON.stringify({

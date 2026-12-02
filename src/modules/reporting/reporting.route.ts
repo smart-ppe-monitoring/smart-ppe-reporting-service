@@ -25,6 +25,7 @@ import {
   createAiModelSchema,
   createAiModelVersionSchema,
   activeModelVersionQuerySchema,
+  ingestStatisticEventSchema,
   uuidParamSchema,
   modelVersionParamSchema,
   versionIdParamSchema,
@@ -38,12 +39,19 @@ const controller = new ReportingController();
 
 // ── 1. Statistics & Dashboard Routes (/api/v1/statistics) ────────────────────
 
-// Internal M2M endpoint cho smart-ppe-ai-service đẩy telemetry định kỳ (phải đặt trước authMiddleware)
+// Internal M2M endpoints (phải đặt trước authMiddleware)
 statisticRouter.post(
   "/internal/record-ai-performance",
   requireInternalServiceToken,
   validate(recordAiPerformanceSchema, "body"),
   controller.recordAiPerformance,
+);
+
+statisticRouter.post(
+  "/internal/ingest-event",
+  requireInternalServiceToken,
+  validate(ingestStatisticEventSchema, "body"),
+  controller.ingestStatisticEvent,
 );
 
 statisticRouter.use(authMiddleware);

@@ -85,9 +85,64 @@ export interface HourlyRiskResponseDto {
 }
 
 export interface AiPerformanceFilterDto {
+  siteId?: string;
   cameraId?: string;
+  cameraIds?: string[];
   startDate?: string;
   endDate?: string;
+}
+
+export interface IncidentAnalyticsSummaryPayload {
+  totalIncidents: number;
+  openIncidents: number;
+  resolvedIncidents: number;
+  trueViolations: number;
+  falseAlarms: number;
+  meanTimeToResolveHours: number;
+  severityBreakdown: {
+    CRITICAL: { count: number; resolved: number; actualMttrMinutes: number };
+    HIGH: { count: number; resolved: number; actualMttrMinutes: number };
+    MEDIUM: { count: number; resolved: number; actualMttrMinutes: number };
+    LOW: { count: number; resolved: number; actualMttrMinutes: number };
+  };
+  byViolationType: Array<{
+    violationType: string;
+    severity: string;
+    count: number;
+  }>;
+  byCamera: Array<{
+    cameraId: string;
+    totalViolations: number;
+    confirmedCount: number;
+    falseAlarmCount: number;
+    resolvedCount: number;
+  }>;
+  byDate: Array<{
+    date: string;
+    totalIncidents: number;
+    trueViolations: number;
+    falseAlarms: number;
+    resolvedCount: number;
+  }>;
+  byHour: Array<{
+    hour: number;
+    severity: string;
+    count: number;
+  }>;
+  dailyRollupRows: Array<{
+    cameraId: string | null;
+    violationType: string;
+    severity: string;
+    totalCount: number;
+    confirmedCount: number;
+    resolvedCount: number;
+    falseAlarmCount: number;
+  }>;
+}
+
+export interface IngestStatisticEventDto {
+  eventType: string;
+  payload: Record<string, unknown>;
 }
 
 // ── Dashboard Summary & Analytics Results DTOs ───────────────────────────────

@@ -18,6 +18,7 @@ import {
   ReportHistoryQueryDto,
   CreateAiModelDto,
   CreateAiModelVersionDto,
+  IngestStatisticEventDto,
 } from "./reporting.dto";
 
 export class ReportingController {
@@ -195,6 +196,8 @@ export class ReportingController {
     try {
       const performance = await this.service.getAiPerformanceMetrics(
         req.query,
+        req.user,
+        this.extractCallOptions(req),
       );
       return res.status(200).json({
         success: true,
@@ -231,14 +234,35 @@ export class ReportingController {
       const result = await this.service.aggregateDailyStats(req.body, {
         actorId: req.user?.id,
         actorRole: req.user?.role,
-        actorSiteIds: req.user?.siteIds,
+        actorSiteIds: this.extractUserSiteIds(req),
+        actorSiteId: req.user?.siteId,
         ipAddress: req.ip,
         userAgent: req.get("user-agent"),
+        callOptions: this.extractCallOptions(req),
       });
       return res.status(200).json({
         success: true,
         message: "Daily rollup statistics aggregated successfully",
         data: result,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+  ingestStatisticEvent = async (
+    req: Request<unknown, unknown, IngestStatisticEventDto>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      await this.service.handleIncidentLifecycleEvent({
+        eventType: req.body.eventType,
+        payload: req.body.payload,
+      });
+      return res.status(202).json({
+        success: true,
+        message: "Statistic event ingested successfully",
       });
     } catch (error) {
       return next(error);
@@ -328,6 +352,9 @@ export class ReportingController {
     try {
       const generated = await this.service.generateReport(req.body, {
         actorId: req.user?.id,
+        actorRole: req.user?.role,
+        actorSiteIds: this.extractUserSiteIds(req),
+        actorSiteId: req.user?.siteId,
         ipAddress: req.ip,
         userAgent: req.get("user-agent"),
       });

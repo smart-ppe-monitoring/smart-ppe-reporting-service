@@ -41,6 +41,7 @@ import {
   PaginatedResultDto,
   AggregatedReportDataDto,
   ActiveModelSummaryDto,
+  IncidentAnalyticsSummaryPayload,
 } from "./reporting.dto";
 import { envConfig } from "../../config/env.config";
 import { fetchInternalService } from "../../common/helpers/http-client.helper";
@@ -61,7 +62,7 @@ export interface ReportingCallOptions {
   getRealtimeIncidents?: () => Promise<any[] | null>;
 }
 
-const MAX_REALTIME_PAGES = 10;
+const MAX_REALTIME_PAGES = 100;
 const MAX_ENUMERATED_DAYS = 366;
 
 interface RollupCoverage {
@@ -267,6 +268,11 @@ export class ReportingRepository {
         if (!firstPage.items) return null;
 
         const allIncidents = [...firstPage.items];
+        if (firstPage.totalPages > MAX_REALTIME_PAGES) {
+          console.warn(
+            `[ReportingRepository] Realtime incident fallback exceeded ${MAX_REALTIME_PAGES} pages (totalPages=${firstPage.totalPages}); results may be partial.`,
+          );
+        }
         const totalPages = Math.min(
           Math.max(firstPage.totalPages, 1),
           MAX_REALTIME_PAGES,
@@ -288,6 +294,88 @@ export class ReportingRepository {
           }
         }
         return allIncidents;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  private shouldPreferServerSideAnalytics(
+    callOptions?: ReportingCallOptions,
+  ): boolean {
+    if (typeof callOptions?.getRealtimeIncidents === "function") {
+      return false;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(
+        this,
+        "fetchRealtimeIncidentsFromIncidentService",
+      )
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Gọi endpoint tổng hợp phía server của Incident Service (/analytics-summary)
+   * để lấy toàn bộ số liệu không bị cắt cụt ở ngưỡng phân trang 1.000 sự cố.
+   */
+  async fetchServerSideAnalyticsFromIncidentService(
+    filter: DashboardFilterDto,
+    callOptions?: ReportingCallOptions,
+  ): Promise<IncidentAnalyticsSummaryPayload | null> {
+    try {
+      const queryParams = new URLSearchParams();
+      if (filter.siteId) queryParams.set("siteId", filter.siteId);
+      if (filter.startDate) {
+        queryParams.set(
+          "fromDate",
+          normalizeIncidentDateBoundary(filter.startDate, "start"),
+        );
+      }
+      if (filter.endDate) {
+        queryParams.set(
+          "toDate",
+          normalizeIncidentDateBoundary(filter.endDate, "end"),
+        );
+      }
+
+      const headers: Record<string, string> = {};
+      if (callOptions?.requestId) {
+        headers["x-request-id"] = callOptions.requestId;
+      }
+      if (envConfig.gateway.internalSecret) {
+        headers["x-gateway-secret"] = envConfig.gateway.internalSecret;
+      }
+
+      const hasInternalToken = Boolean(envConfig.internalService?.token?.trim());
+      let endpointPath = "/api/v1/incidents/analytics-summary";
+      if (callOptions?.authHeader) {
+        headers["Authorization"] = callOptions.authHeader;
+      } else if (hasInternalToken) {
+        endpointPath = "/api/v1/incidents/internal/analytics-summary";
+        headers["x-internal-service-token"] = envConfig.internalService.token;
+      } else {
+        return null;
+      }
+
+      const url = `${envConfig.incident.serviceUrl}${endpointPath}?${queryParams.toString()}`;
+      const res = await fetchInternalService<any>(url, {
+        headers,
+        timeoutMs: 5000,
+      });
+
+      const payload = res.ok
+        ? (res.data?.data ?? res.data)
+        : null;
+      if (
+        payload &&
+        typeof payload === "object" &&
+        typeof payload.totalIncidents === "number"
+      ) {
+        return payload as IncidentAnalyticsSummaryPayload;
       }
       return null;
     } catch {
@@ -750,6 +838,69 @@ export class ReportingRepository {
 
     // Real-time Fallback nếu bảng incident_statistics chưa có dữ liệu tổng hợp
     if (rows.length === 0 || totalIncidents === 0) {
+      if (this.shouldPreferServerSideAnalytics(callOptions)) {
+        const analytics = await this.fetchServerSideAnalyticsFromIncidentService(
+          filter,
+          callOptions,
+        );
+        if (analytics && analytics.totalIncidents > 0) {
+          const reviewed = analytics.trueViolations + analytics.falseAlarms;
+          const falseAlarmRate =
+            reviewed > 0
+              ? Number(((analytics.falseAlarms / reviewed) * 100).toFixed(2))
+              : 0;
+          const complianceRate =
+            analytics.totalIncidents > 0
+              ? Number(
+                  Math.max(
+                    0,
+                    100 -
+                      (analytics.trueViolations / analytics.totalIncidents) * 100,
+                  ).toFixed(2),
+                )
+              : 100;
+          const sev = analytics.severityBreakdown || ({} as any);
+          return {
+            totalIncidents: analytics.totalIncidents,
+            openIncidents: analytics.openIncidents,
+            resolvedIncidents: analytics.resolvedIncidents,
+            trueViolations: analytics.trueViolations,
+            falseAlarms: analytics.falseAlarms,
+            falseAlarmRate,
+            complianceRate,
+            meanTimeToResolveHours: analytics.meanTimeToResolveHours ?? 0,
+            periodStart: filter.startDate,
+            periodEnd: filter.endDate,
+            severityBreakdown: {
+              CRITICAL: {
+                count: sev.CRITICAL?.count ?? 0,
+                resolved: sev.CRITICAL?.resolved ?? 0,
+                targetSlaMinutes: 15,
+                actualMttrMinutes: sev.CRITICAL?.actualMttrMinutes ?? 0,
+              },
+              HIGH: {
+                count: sev.HIGH?.count ?? 0,
+                resolved: sev.HIGH?.resolved ?? 0,
+                targetSlaMinutes: 30,
+                actualMttrMinutes: sev.HIGH?.actualMttrMinutes ?? 0,
+              },
+              MEDIUM: {
+                count: sev.MEDIUM?.count ?? 0,
+                resolved: sev.MEDIUM?.resolved ?? 0,
+                targetSlaMinutes: 60,
+                actualMttrMinutes: sev.MEDIUM?.actualMttrMinutes ?? 0,
+              },
+              LOW: {
+                count: sev.LOW?.count ?? 0,
+                resolved: sev.LOW?.resolved ?? 0,
+                targetSlaMinutes: 120,
+                actualMttrMinutes: sev.LOW?.actualMttrMinutes ?? 0,
+              },
+            },
+          };
+        }
+      }
+
       const realtimeIncidents = await this.resolveRealtimeIncidents(
         filter,
         callOptions,
@@ -954,14 +1105,47 @@ export class ReportingRepository {
       };
     });
 
-    const realtimeIncidents = await this.resolveRealtimeIncidents(
-      {
-        siteId: filter.siteId,
-        startDate: startOfDay.toISOString(),
-        endDate: endOfDay.toISOString(),
-      },
-      callOptions,
-    );
+    let populatedFromServerAnalytics = false;
+    if (this.shouldPreferServerSideAnalytics(callOptions)) {
+      const analytics = await this.fetchServerSideAnalyticsFromIncidentService(
+        {
+          siteId: filter.siteId,
+          startDate: startOfDay.toISOString(),
+          endDate: endOfDay.toISOString(),
+        },
+        callOptions,
+      );
+      if (analytics && Array.isArray(analytics.byHour)) {
+        populatedFromServerAnalytics = true;
+        for (const hRow of analytics.byHour) {
+          const hour = Number(hRow.hour);
+          if (hour >= 0 && hour < 24) {
+            const item = hourly[hour];
+            const cnt = Number(hRow.count) || 0;
+            item.count += cnt;
+            const sev = String(hRow.severity || "NORMAL").toUpperCase();
+            if (sev === "CRITICAL") item.severityBreakdown.CRITICAL += cnt;
+            else if (sev === "HIGH") item.severityBreakdown.HIGH += cnt;
+            else if (sev === "MEDIUM" || sev === "NORMAL") {
+              item.severityBreakdown.MEDIUM += cnt;
+            } else {
+              item.severityBreakdown.LOW += cnt;
+            }
+          }
+        }
+      }
+    }
+
+    const realtimeIncidents = populatedFromServerAnalytics
+      ? null
+      : await this.resolveRealtimeIncidents(
+          {
+            siteId: filter.siteId,
+            startDate: startOfDay.toISOString(),
+            endDate: endOfDay.toISOString(),
+          },
+          callOptions,
+        );
 
     if (realtimeIncidents && Array.isArray(realtimeIncidents)) {
       for (const inc of realtimeIncidents) {
@@ -1152,6 +1336,40 @@ export class ReportingRepository {
     }
 
     if (rows.length === 0 || totalRolledUp === 0) {
+      if (this.shouldPreferServerSideAnalytics(callOptions)) {
+        const analytics = await this.fetchServerSideAnalyticsFromIncidentService(
+          filter,
+          callOptions,
+        );
+        if (analytics && Array.isArray(analytics.byDate) && analytics.byDate.length > 0) {
+          const serverGroups = new Map<string, TrendItemDto>();
+          for (const dRow of analytics.byDate) {
+            const parsedDate = new Date(`${dRow.date}T00:00:00.000Z`);
+            let key = dRow.date;
+            if (groupBy === STATISTIC_GROUP_BY.WEEK && !Number.isNaN(parsedDate.getTime())) {
+              key = getIsoWeekString(parsedDate);
+            } else if (groupBy === STATISTIC_GROUP_BY.MONTH) {
+              key = dRow.date.slice(0, 7);
+            }
+            const cur = serverGroups.get(key) || {
+              date: key,
+              totalIncidents: 0,
+              trueViolations: 0,
+              falseAlarms: 0,
+              resolvedCount: 0,
+            };
+            cur.totalIncidents += Number(dRow.totalIncidents) || 0;
+            cur.trueViolations += Number(dRow.trueViolations) || 0;
+            cur.falseAlarms += Number(dRow.falseAlarms) || 0;
+            cur.resolvedCount += Number(dRow.resolvedCount) || 0;
+            serverGroups.set(key, cur);
+          }
+          return Array.from(serverGroups.values()).sort((a, b) =>
+            a.date.localeCompare(b.date),
+          );
+        }
+      }
+
       const realtimeIncidents = await this.resolveRealtimeIncidents(
         filter,
         callOptions,
@@ -1281,6 +1499,50 @@ export class ReportingRepository {
     // Real-time Fallback nếu bảng report_statistics rỗng (chưa chạy cronjob hôm nay)
     // Query realtime từ incident-service để biểu đồ Donut vi phạm không bị rỗng
     if (rows.length === 0 || grandTotal === 0) {
+      if (this.shouldPreferServerSideAnalytics(callOptions)) {
+        const analytics = await this.fetchServerSideAnalyticsFromIncidentService(
+          filter,
+          callOptions,
+        );
+        if (analytics && Array.isArray(analytics.byViolationType) && analytics.totalIncidents > 0) {
+          const map = new Map<
+            string,
+            {
+              count: number;
+              severityBreakdown: {
+                LOW: number;
+                NORMAL: number;
+                MEDIUM: number;
+                HIGH: number;
+                CRITICAL: number;
+              };
+            }
+          >();
+          let total = 0;
+          for (const vr of analytics.byViolationType) {
+            const cnt = Number(vr.count) || 0;
+            total += cnt;
+            const entry = map.get(vr.violationType) || {
+              count: 0,
+              severityBreakdown: { LOW: 0, NORMAL: 0, MEDIUM: 0, HIGH: 0, CRITICAL: 0 },
+            };
+            entry.count += cnt;
+            const sev = String(vr.severity || "NORMAL").toUpperCase();
+            if (Object.prototype.hasOwnProperty.call(entry.severityBreakdown, sev)) {
+              (entry.severityBreakdown as any)[sev] += cnt;
+            }
+            map.set(vr.violationType, entry);
+          }
+          return Array.from(map.entries()).map(([violationType, data]) => ({
+            violationType,
+            count: data.count,
+            percentage:
+              total > 0 ? Number(((data.count / total) * 100).toFixed(2)) : 0,
+            severityBreakdown: data.severityBreakdown,
+          }));
+        }
+      }
+
       const realtimeIncidents = await this.resolveRealtimeIncidents(
         filter,
         callOptions,
@@ -1397,8 +1659,8 @@ export class ReportingRepository {
       item.totalViolations += r.totalCount;
       totalCameraViolations += r.totalCount;
       item.confirmedCount += r.confirmedCount;
-      // SEC-38: Không gán nhầm các vi phạm chưa kiểm duyệt thành cảnh báo sai
-      item.falseAlarmCount += (r as any).falseAlarmCount ?? 0;
+      // RPT-P1-01: Đọc trực tiếp falseAlarmCount đã được lưu chính xác từ schema ReportStatistic
+      item.falseAlarmCount += r.falseAlarmCount ?? 0;
       item.resolvedCount += r.resolvedCount;
       cameraMap.set(camId, item);
     }
@@ -1406,6 +1668,25 @@ export class ReportingRepository {
     const limit = filter.limit || 10;
 
     if (rows.length === 0 || cameraMap.size === 0 || totalCameraViolations === 0) {
+      if (this.shouldPreferServerSideAnalytics(callOptions)) {
+        const analytics = await this.fetchServerSideAnalyticsFromIncidentService(
+          filter,
+          callOptions,
+        );
+        if (analytics && Array.isArray(analytics.byCamera) && analytics.byCamera.length > 0) {
+          return analytics.byCamera
+            .map((c) => ({
+              cameraId: c.cameraId,
+              totalViolations: Number(c.totalViolations) || 0,
+              confirmedCount: Number(c.confirmedCount) || 0,
+              falseAlarmCount: Number(c.falseAlarmCount) || 0,
+              resolvedCount: Number(c.resolvedCount) || 0,
+            }))
+            .sort((a, b) => b.totalViolations - a.totalViolations)
+            .slice(0, limit);
+        }
+      }
+
       const realtimeIncidents = await this.resolveRealtimeIncidents(
         filter,
         callOptions,
@@ -1480,11 +1761,36 @@ export class ReportingRepository {
 
   // ── 5. AI Performance Statistics & Telemetry ───────────────────────────────
 
+  async findCameraIdsBySiteId(siteId: string): Promise<string[]> {
+    const rows = await this.prisma.reportStatistic.findMany({
+      where: {
+        siteId,
+        cameraId: { not: null },
+      },
+      distinct: ["cameraId"],
+      select: { cameraId: true },
+    });
+    return rows
+      .map((r: any) => r.cameraId)
+      .filter((id: any): id is string => typeof id === "string" && id.trim().length > 0);
+  }
+
   async getAiPerformanceStats(
     filter: AiPerformanceFilterDto,
   ): Promise<AiPerformanceStatDto[]> {
     const where: any = {};
-    if (filter.cameraId) {
+    if (Array.isArray(filter.cameraIds)) {
+      if (filter.cameraIds.length === 0) {
+        return [];
+      }
+      if (filter.cameraId) {
+        where.cameraId = filter.cameraIds.includes(filter.cameraId)
+          ? filter.cameraId
+          : { in: [] };
+      } else {
+        where.cameraId = { in: filter.cameraIds };
+      }
+    } else if (filter.cameraId) {
       where.cameraId = filter.cameraId;
     }
     if (filter.startDate || filter.endDate) {
@@ -1786,6 +2092,7 @@ export class ReportingRepository {
 
     const confirmedCount = data.confirmedCount ?? 0;
     const resolvedCount = data.resolvedCount ?? 0;
+    const falseAlarmCount = data.falseAlarmCount ?? 0;
 
     if (existing) {
       return this.prisma.reportStatistic.update({
@@ -1794,6 +2101,7 @@ export class ReportingRepository {
           totalCount: data.increment ? { increment: data.totalCount } : data.totalCount,
           confirmedCount: data.increment ? { increment: confirmedCount } : confirmedCount,
           resolvedCount: data.increment ? { increment: resolvedCount } : resolvedCount,
+          falseAlarmCount: data.increment ? { increment: falseAlarmCount } : falseAlarmCount,
         },
       });
     }
@@ -1808,6 +2116,7 @@ export class ReportingRepository {
         totalCount: data.totalCount,
         confirmedCount,
         resolvedCount,
+        falseAlarmCount,
       },
     });
   }

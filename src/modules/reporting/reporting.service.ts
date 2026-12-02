@@ -396,17 +396,39 @@ export class ReportingService {
     }
   }
 
+  private assertSiteAccess(
+    siteId: string,
+    user?: { role?: string; siteIds?: string[]; siteId?: string },
+  ): void {
+    if (!user || user.role === ROLES.ADMIN || user.role === "ADMIN") {
+      return;
+    }
+    const permittedSites = this.getPermittedSites(user);
+    if (permittedSites.length === 0 || !permittedSites.includes(siteId)) {
+      throw new AppError(
+        "Bạn không có quyền truy cập dữ liệu thống kê của cơ sở này",
+        403,
+        ERROR_CODE.FORBIDDEN,
+      );
+    }
+  }
+
   private resolveTenantSiteFilter<T extends { siteId?: string }>(
     filter: T,
     user?: { role?: string; siteIds?: string[]; siteId?: string },
   ): T {
-    if (!user || user.role === ROLES.ADMIN) {
+    if (!user || user.role === ROLES.ADMIN || user.role === "ADMIN") {
       return filter;
     }
 
-    const permittedSites = user.siteIds || (user.siteId ? [user.siteId] : []);
+    const permittedSites = this.getPermittedSites(user);
+    // RPT-P1-01: Fail-closed nếu tài khoản non-admin không được gán công trường nào
     if (permittedSites.length === 0) {
-      return filter;
+      throw new AppError(
+        "Bạn không có quyền truy cập dữ liệu thống kê của cơ sở này",
+        403,
+        ERROR_CODE.FORBIDDEN,
+      );
     }
 
     if (filter.siteId && !permittedSites.includes(filter.siteId)) {
@@ -551,10 +573,88 @@ export class ReportingService {
 
   // ── 2. AI Performance Statistics & Telemetry ───────────────────────────────
 
+  private async fetchSiteCameraIds(
+    siteId: string,
+    callOptions?: ReportingCallOptions,
+  ): Promise<string[]> {
+    try {
+      const headers: Record<string, string> = {};
+      if (callOptions?.authHeader) {
+        headers["Authorization"] = callOptions.authHeader;
+      }
+      if (callOptions?.requestId) {
+        headers["x-request-id"] = callOptions.requestId;
+      }
+      if (envConfig.gateway.internalSecret) {
+        headers["x-gateway-secret"] = envConfig.gateway.internalSecret;
+      }
+      if (envConfig.internalService?.token) {
+        headers["x-internal-service-token"] = envConfig.internalService.token;
+      }
+
+      const cameraIds = new Set<string>();
+      const url = `${envConfig.camera.serviceUrl}/api/v1/cameras?siteId=${encodeURIComponent(siteId)}&limit=100`;
+      const res = await fetchInternalService<any>(url, {
+        headers,
+        timeoutMs: 3000,
+      });
+      if (res.ok && res.data) {
+        const items = Array.isArray(res.data?.data)
+          ? res.data.data
+          : Array.isArray(res.data)
+            ? res.data
+            : [];
+        for (const cam of items) {
+          if (typeof cam?.id === "string" && cam.id.trim().length > 0) {
+            cameraIds.add(cam.id.trim());
+          }
+        }
+        if (cameraIds.size > 0) {
+          return Array.from(cameraIds);
+        }
+      }
+    } catch {
+      // Fallback sang dữ liệu camera của site đã lưu trong report_statistics
+    }
+
+    if (typeof (this.repository as any).findCameraIdsBySiteId === "function") {
+      return (this.repository as any).findCameraIdsBySiteId(siteId);
+    }
+    return [];
+  }
+
   async getAiPerformanceMetrics(
     filter: AiPerformanceFilterDto,
+    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    callOptions?: ReportingCallOptions,
   ): Promise<AiPerformanceStatDto[]> {
-    return this.repository.getAiPerformanceStats(filter);
+    const scopedFilter = this.resolveTenantSiteFilter(filter, user);
+
+    if (scopedFilter.siteId) {
+      const siteCameraIds = await this.fetchSiteCameraIds(
+        scopedFilter.siteId,
+        callOptions,
+      );
+      if (scopedFilter.cameraId && !siteCameraIds.includes(scopedFilter.cameraId)) {
+        if (user && user.role !== ROLES.ADMIN && user.role !== "ADMIN") {
+          throw new AppError(
+            "Bạn không có quyền truy cập hiệu năng AI của camera thuộc cơ sở khác",
+            403,
+            ERROR_CODE.FORBIDDEN,
+          );
+        }
+        return [];
+      }
+      if (siteCameraIds.length === 0) {
+        return [];
+      }
+      return this.repository.getAiPerformanceStats({
+        ...scopedFilter,
+        cameraIds: scopedFilter.cameraId ? [scopedFilter.cameraId] : siteCameraIds,
+      });
+    }
+
+    return this.repository.getAiPerformanceStats(scopedFilter);
   }
 
   async recordAiPerformance(
@@ -583,19 +683,22 @@ export class ReportingService {
       actorId?: string;
       actorRole?: string;
       actorSiteIds?: string[];
+      actorSiteId?: string;
       ipAddress?: string;
       userAgent?: string;
+      callOptions?: ReportingCallOptions;
     },
   ) {
-    if (context?.actorRole && context.actorRole !== ROLES.ADMIN) {
-      const permittedSites = context.actorSiteIds || [];
-      if (permittedSites.length > 0 && !permittedSites.includes(dto.siteId)) {
-        throw new AppError(
-          "Bạn không có quyền thực hiện tổng hợp dữ liệu cho cơ sở này",
-          403,
-          ERROR_CODE.FORBIDDEN,
-        );
-      }
+    if (
+      context?.actorRole &&
+      context.actorRole !== ROLES.ADMIN &&
+      context.actorRole !== "ADMIN"
+    ) {
+      this.assertSiteAccess(dto.siteId, {
+        role: context.actorRole,
+        siteIds: context.actorSiteIds,
+        siteId: context.actorSiteId,
+      });
     }
 
     const statDate = new Date(dto.statDate);
@@ -613,30 +716,86 @@ export class ReportingService {
       );
     }
 
-    // Rollup mẫu tổng hợp
+    let totalIncidents = 0;
+    let openIncidents = 0;
+    let resolvedIncidents = 0;
+    let falseAlarms = 0;
+    let trueViolations = 0;
+    let dailyRollupRows: Array<{
+      cameraId: string | null;
+      violationType: string;
+      severity: string;
+      totalCount: number;
+      confirmedCount: number;
+      resolvedCount: number;
+      falseAlarmCount: number;
+    }> = [];
+
+    if (
+      typeof (this.repository as any).fetchServerSideAnalyticsFromIncidentService ===
+      "function"
+    ) {
+      const analytics = await (this.repository as any)
+        .fetchServerSideAnalyticsFromIncidentService(
+          {
+            siteId: dto.siteId,
+            startDate: dto.statDate,
+            endDate: dto.statDate,
+          },
+          context?.callOptions,
+        )
+        .catch(() => null);
+
+      if (analytics && typeof analytics.totalIncidents === "number") {
+        totalIncidents = analytics.totalIncidents;
+        openIncidents = analytics.openIncidents ?? 0;
+        resolvedIncidents = analytics.resolvedIncidents ?? 0;
+        falseAlarms = analytics.falseAlarms ?? 0;
+        trueViolations = analytics.trueViolations ?? 0;
+        if (Array.isArray(analytics.dailyRollupRows)) {
+          dailyRollupRows = analytics.dailyRollupRows;
+        }
+      }
+    }
+
     const incidentStat = await this.repository.upsertIncidentStatistic({
       siteId: dto.siteId,
       statDate,
-      totalIncidents: 0,
-      openIncidents: 0,
-      resolvedIncidents: 0,
-      falseAlarms: 0,
-      trueViolations: 0,
+      totalIncidents,
+      openIncidents,
+      resolvedIncidents,
+      falseAlarms,
+      trueViolations,
     });
 
-    // SEC-36: Khởi tạo/tổng hợp bản ghi trong report_statistics cho site và ngày chỉ định
-    // Đảm bảo pipeline thống kê được kích hoạt để tránh bảng report_statistics bị rỗng hoàn toàn
     if (typeof (this.repository as any).upsertReportStatistic === "function") {
-      await this.repository.upsertReportStatistic({
-        siteId: dto.siteId,
-        cameraId: null,
-        violationType: "TOTAL_AGGREGATED",
-        severity: "NORMAL",
-        statDate,
-        totalCount: 0,
-        confirmedCount: 0,
-        resolvedCount: 0,
-      });
+      if (dailyRollupRows.length > 0) {
+        for (const row of dailyRollupRows) {
+          await this.repository.upsertReportStatistic({
+            siteId: dto.siteId,
+            cameraId: row.cameraId ?? null,
+            violationType: row.violationType,
+            severity: row.severity || "MEDIUM",
+            statDate,
+            totalCount: row.totalCount,
+            confirmedCount: row.confirmedCount ?? 0,
+            resolvedCount: row.resolvedCount ?? 0,
+            falseAlarmCount: row.falseAlarmCount ?? 0,
+          });
+        }
+      } else {
+        await this.repository.upsertReportStatistic({
+          siteId: dto.siteId,
+          cameraId: null,
+          violationType: "TOTAL_AGGREGATED",
+          severity: "NORMAL",
+          statDate,
+          totalCount: 0,
+          confirmedCount: 0,
+          resolvedCount: 0,
+          falseAlarmCount: 0,
+        });
+      }
     }
 
     await this.logAudit({
@@ -644,7 +803,11 @@ export class ReportingService {
       action: AUDIT_ACTION.AGGREGATE_DAILY_STATISTICS,
       targetType: AUDIT_TARGET_TYPE.PPE_REPORT,
       targetId: incidentStat.id,
-      details: { siteId: dto.siteId, statDate: dto.statDate },
+      details: {
+        siteId: dto.siteId,
+        statDate: dto.statDate,
+        totalIncidents,
+      },
       ipAddress: context?.ipAddress,
       userAgent: context?.userAgent,
     });
@@ -706,6 +869,84 @@ export class ReportingService {
         totalCount: 1,
         confirmedCount: 0,
         resolvedCount: 0,
+        falseAlarmCount: 0,
+        increment: true,
+      });
+    }
+  }
+
+  /**
+   * Đồng bộ Read-Model (`report_statistics`) khi nhận sự kiện vòng đời sự cố / vi phạm từ EventBus / Kafka / M2M.
+   */
+  async handleIncidentLifecycleEvent(event: {
+    eventType?: string;
+    payload?: Record<string, any>;
+  }): Promise<void> {
+    const eventType = String(event?.eventType || "").trim();
+    const payload = event?.payload || {};
+    const siteId =
+      typeof payload.siteId === "string"
+        ? payload.siteId
+        : typeof payload.site?.id === "string"
+          ? payload.site.id
+          : "";
+
+    if (!siteId) return;
+
+    if (eventType === EVENT_NAMES.PPE_VIOLATION_DETECTED) {
+      await this.handleViolationDetectedEvent({ payload });
+      return;
+    }
+
+    const rawDate = payload.detectedAt || payload.resolvedAt || payload.timestamp;
+    const dateObj = rawDate ? new Date(rawDate) : new Date();
+    const statDate = new Date(
+      Date.UTC(dateObj.getUTCFullYear(), dateObj.getUTCMonth(), dateObj.getUTCDate()),
+    );
+    const cameraId =
+      typeof payload.cameraId === "string" ? payload.cameraId : null;
+    const violationType =
+      typeof payload.violationType === "string"
+        ? payload.violationType
+        : "NO_HELMET";
+    const severity =
+      typeof payload.severity === "string" ? payload.severity : "MEDIUM";
+
+    if (eventType === EVENT_NAMES.PPE_INCIDENT_CREATED) {
+      await this.repository.upsertReportStatistic({
+        siteId,
+        cameraId,
+        violationType,
+        severity,
+        statDate,
+        totalCount: 1,
+        confirmedCount: 0,
+        resolvedCount: 0,
+        falseAlarmCount: 0,
+        increment: true,
+      });
+      return;
+    }
+
+    if (
+      eventType === "ppe.incident.status_changed" ||
+      eventType === EVENT_NAMES.PPE_INCIDENT_RESOLVED
+    ) {
+      const nextStatus = String(
+        payload.newStatus ||
+          (eventType === EVENT_NAMES.PPE_INCIDENT_RESOLVED ? "RESOLVED" : ""),
+      ).toUpperCase();
+      await this.repository.upsertReportStatistic({
+        siteId,
+        cameraId,
+        violationType,
+        severity,
+        statDate,
+        totalCount: 0,
+        confirmedCount: nextStatus === "CONFIRMED" ? 1 : 0,
+        resolvedCount:
+          nextStatus === "RESOLVED" || nextStatus === "CLOSED" ? 1 : 0,
+        falseAlarmCount: nextStatus === "DISMISSED" ? 1 : 0,
         increment: true,
       });
     }
@@ -791,8 +1032,27 @@ export class ReportingService {
 
   async generateReport(
     dto: GenerateReportDto,
-    context?: { actorId?: string; ipAddress?: string; userAgent?: string },
+    context?: {
+      actorId?: string;
+      actorRole?: string;
+      actorSiteIds?: string[];
+      actorSiteId?: string;
+      ipAddress?: string;
+      userAgent?: string;
+    },
   ): Promise<ReportGenerationDto> {
+    if (
+      context?.actorRole &&
+      context.actorRole !== ROLES.ADMIN &&
+      context.actorRole !== "ADMIN"
+    ) {
+      this.assertSiteAccess(dto.siteId, {
+        role: context.actorRole,
+        siteIds: context.actorSiteIds,
+        siteId: context.actorSiteId,
+      });
+    }
+
     const template = await this.repository.findReportTemplateById(
       dto.templateId,
     );
@@ -896,19 +1156,24 @@ export class ReportingService {
     const scopedQuery: ReportHistoryQueryDto = { ...query };
     delete scopedQuery.siteIds;
 
-    if (user && user.role !== ROLES.ADMIN) {
+    if (user && user.role !== ROLES.ADMIN && user.role !== "ADMIN") {
       const permittedSites = this.getPermittedSites(user);
-      if (permittedSites.length > 0) {
-        if (scopedQuery.siteId && !permittedSites.includes(scopedQuery.siteId)) {
-          throw new AppError(
-            "Bạn không có quyền xem lịch sử báo cáo của cơ sở này",
-            403,
-            ERROR_CODE.FORBIDDEN,
-          );
-        }
-        if (!scopedQuery.siteId) {
-          scopedQuery.siteIds = permittedSites;
-        }
+      if (permittedSites.length === 0) {
+        throw new AppError(
+          "Bạn không có quyền xem lịch sử báo cáo của cơ sở này",
+          403,
+          ERROR_CODE.FORBIDDEN,
+        );
+      }
+      if (scopedQuery.siteId && !permittedSites.includes(scopedQuery.siteId)) {
+        throw new AppError(
+          "Bạn không có quyền xem lịch sử báo cáo của cơ sở này",
+          403,
+          ERROR_CODE.FORBIDDEN,
+        );
+      }
+      if (!scopedQuery.siteId) {
+        scopedQuery.siteIds = permittedSites;
       }
     }
     return this.repository.findReportGenerations(scopedQuery);
