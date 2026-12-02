@@ -2,6 +2,7 @@ import { Router } from "express";
 import { ReportingController } from "./reporting.controller";
 import { validate } from "../../middlewares/validate.middleware";
 import { authMiddleware } from "../../middlewares/auth.middleware";
+import { maintenanceGuard } from "../../middlewares/maintenance.middleware";
 import { requireInternalServiceToken } from "../../middlewares/internal-auth.middleware";
 import {
   requirePermission,
@@ -46,6 +47,7 @@ statisticRouter.post(
 );
 
 statisticRouter.use(authMiddleware);
+statisticRouter.use(maintenanceGuard());
 
 statisticRouter.get(
   "/dashboard-kpi",
@@ -113,6 +115,7 @@ statisticRouter.post(
 // ── 2. Reports & Templates Routes (/api/v1/reports) ──────────────────────────
  
 reportRouter.use(authMiddleware);
+reportRouter.use(maintenanceGuard());
 
 reportRouter.get(
   "/templates",
@@ -194,6 +197,7 @@ aiModelRouter.get(
 );
 
 aiModelRouter.use(authMiddleware);
+aiModelRouter.use(maintenanceGuard());
 
 aiModelRouter.get(
   "/active-version",

@@ -5,6 +5,7 @@ import { AppError } from "../common/errors/app-error";
 import { ERROR_CODE } from "../common/errors/error-code";
 import { JWT_PURPOSE, JWT_ALGORITHM } from "../common/constants/jwt.constant";
 import { isUuid } from "../common/helpers/uuid.helper";
+import { defaultJwksResolver } from "../common/helpers/jwks.helper";
 
 export function extractTokenFromRequest(req: Request): string | undefined {
   // SEC-28: Ưu tiên header Authorization: Bearer tường minh trước cookie ambient
@@ -53,7 +54,7 @@ export async function authMiddleware(
       return;
     }
 
-    const { alg } = decoded.header;
+    const { alg, kid } = decoded.header;
     let payload: any;
 
     if (alg !== JWT_ALGORITHM.RS256) {
@@ -67,7 +68,8 @@ export async function authMiddleware(
       return;
     }
 
-    if (!jwtConfig.publicKey) {
+    const jwksUri = (jwtConfig as any).authJwksUrl as string | undefined;
+    if (!jwtConfig.publicKey && !jwksUri) {
       next(
         new AppError(
           "Cấu hình khóa công khai RS256 chưa sẵn sàng",
@@ -78,22 +80,64 @@ export async function authMiddleware(
       return;
     }
 
-    payload = jwt.verify(token, jwtConfig.publicKey, {
-      algorithms: [JWT_ALGORITHM.RS256],
-    });
+    const kidStr = typeof kid === "string" ? kid : undefined;
+    if (jwtConfig.publicKey) {
+      try {
+        payload = jwt.verify(token, jwtConfig.publicKey, {
+          algorithms: [JWT_ALGORITHM.RS256],
+        });
+      } catch (verifyErr) {
+        if (kidStr && jwksUri) {
+          const refreshedKey = await defaultJwksResolver.resolveKey(
+            jwksUri,
+            kidStr,
+            true,
+          );
+          payload = jwt.verify(token, refreshedKey, {
+            algorithms: [JWT_ALGORITHM.RS256],
+          });
+        } else {
+          throw verifyErr;
+        }
+      }
+    } else if (jwksUri) {
+      const resolvedKey = await defaultJwksResolver.resolveKey(jwksUri, kidStr);
+      payload = jwt.verify(token, resolvedKey, {
+        algorithms: [JWT_ALGORITHM.RS256],
+      });
+    }
 
     if (!payload || typeof payload !== "object") {
       next(new AppError("Token không hợp lệ", 401, ERROR_CODE.UNAUTHORIZED));
       return;
     }
 
-    // SEC-02: Xác thực mục đích sử dụng (purpose) phải là ACCESS token
-    if (payload.purpose && payload.purpose !== JWT_PURPOSE.ACCESS) {
+    // SEC-02: Fail-closed mục đích sử dụng (purpose) phải là ACCESS token
+    if (
+      payload.type === "TEMP" ||
+      !payload.purpose ||
+      payload.purpose !== JWT_PURPOSE.ACCESS
+    ) {
       next(
         new AppError(
           "Token không đúng mục đích sử dụng (yêu cầu Access Token)",
           401,
           ERROR_CODE.UNAUTHORIZED,
+        ),
+      );
+      return;
+    }
+
+    // SEC-06 / GRP-P1-01: Chặn token mang cờ mustChangePassword truy cập satellite reporting service
+    if (
+      payload.mustChangePassword === true ||
+      payload.mustChangePassword === "true"
+    ) {
+      next(
+        new AppError(
+          "Bạn bắt buộc phải đổi mật khẩu trước khi thực hiện các thao tác khác trên hệ thống",
+          403,
+          ERROR_CODE.FORBIDDEN,
         ),
       );
       return;

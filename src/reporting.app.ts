@@ -17,7 +17,6 @@ import {
   requestIdMiddleware,
   requireGatewayOrigin,
 } from "./middlewares/request-id.middleware";
-import { maintenanceGuard } from "./middlewares/maintenance.middleware";
 import { envConfig } from "./config/env.config";
 import { reportingPrisma } from "./database/reporting.client";
 import { buildOpenApiSpec } from "./config/openapi/openapi.registry";
@@ -172,39 +171,33 @@ reportingApp.use(requireGatewayOrigin);
 reportingApp.use(
   "/api/v1/statistics",
   rateLimitMiddleware,
-  maintenanceGuard(),
   statisticRouter,
 );
 reportingApp.use(
   "/statistics",
   rateLimitMiddleware,
-  maintenanceGuard(),
   statisticRouter,
 );
 
 reportingApp.use(
   "/api/v1/reports",
   rateLimitMiddleware,
-  maintenanceGuard(),
   reportRouter,
 );
 reportingApp.use(
   "/reports",
   rateLimitMiddleware,
-  maintenanceGuard(),
   reportRouter,
 );
 
 reportingApp.use(
   "/api/v1/ai-models",
   rateLimitMiddleware,
-  maintenanceGuard(),
   aiModelRouter,
 );
 reportingApp.use(
   "/ai-models",
   rateLimitMiddleware,
-  maintenanceGuard(),
   aiModelRouter,
 );
 

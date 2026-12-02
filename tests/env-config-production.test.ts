@@ -10,6 +10,7 @@ describe("GRP-P0-01: Reporting production env validation", () => {
         "postgresql://ppe_reporting_user:pass@ppe-postgres:5432/ppe_reporting_db",
       CORS_ALLOWED_ORIGINS: "https://fe-ppe.vercel.app",
       AUTH_JWKS_URL: "http://identity-service:9999/.well-known/jwks.json",
+      GATEWAY_INTERNAL_SECRET: "g".repeat(32),
     });
 
     assert.equal(parsed.success, true);
