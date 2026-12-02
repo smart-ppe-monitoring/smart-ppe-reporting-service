@@ -34,6 +34,7 @@ import {
   DeployedAiModelVersionDto,
   PaginatedResultDto,
   AggregatedReportDataDto,
+  ListPaginationQueryDto,
 } from "./reporting.dto";
 import { ExcelReportEngine } from "./engines/excel.engine";
 import { PdfReportEngine } from "./engines/pdf.engine";
@@ -97,6 +98,22 @@ function isRunningInTestEnvironment(): boolean {
   );
 }
 
+const activeNotifierRedisClients = new Set<IORedis>();
+
+export async function closeAiModelDeployNotifierRedis(): Promise<void> {
+  const clients = Array.from(activeNotifierRedisClients);
+  activeNotifierRedisClients.clear();
+  await Promise.all(
+    clients.map(async (client) => {
+      try {
+        await client.quit();
+      } catch {
+        client.disconnect();
+      }
+    }),
+  );
+}
+
 /**
  * Đồng bộ sự kiện deploy model sang AI Service (HTTP M2M /api/live/sync và Redis Pub/Sub).
  * Luôn fallback an toàn (không throw) để không làm gián đoạn quá trình cập nhật CSDL.
@@ -113,6 +130,8 @@ export class DefaultAiModelDeployNotifier implements AiModelDeployNotifier {
     message: string,
   ) => Promise<boolean>;
   private readonly skipInTestEnv: boolean;
+  private redisClient: IORedis | null = null;
+  private redisConnectPromise: Promise<void> | null = null;
 
   constructor(options: DefaultAiModelDeployNotifierOptions = {}) {
     this.serviceUrl = (
@@ -135,6 +154,63 @@ export class DefaultAiModelDeployNotifier implements AiModelDeployNotifier {
       (!hasCustomTransport && isRunningInTestEnvironment());
   }
 
+  private async getConnectedRedisClient(): Promise<IORedis> {
+    if (this.redisClient && this.redisClient.status !== "end") {
+      if (this.redisClient.status === "ready") {
+        return this.redisClient;
+      }
+      if (this.redisConnectPromise) {
+        await this.redisConnectPromise;
+        return this.redisClient;
+      }
+    }
+
+    if (this.redisClient) {
+      activeNotifierRedisClients.delete(this.redisClient);
+      this.redisClient = null;
+      this.redisConnectPromise = null;
+    }
+
+    const client = new IORedis({
+      host: envConfig.redis.host,
+      port: envConfig.redis.port,
+      password: envConfig.redis.password,
+      lazyConnect: true,
+      connectTimeout: Math.min(this.timeoutMs, 1500),
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
+      retryStrategy: () => null,
+    });
+    client.on("error", () => {});
+    activeNotifierRedisClients.add(client);
+    this.redisClient = client;
+    this.redisConnectPromise = client.connect().catch((err) => {
+      activeNotifierRedisClients.delete(client);
+      if (this.redisClient === client) {
+        this.redisClient = null;
+        this.redisConnectPromise = null;
+      }
+      client.disconnect();
+      throw err;
+    });
+
+    await this.redisConnectPromise;
+    return client;
+  }
+
+  async close(): Promise<void> {
+    const client = this.redisClient;
+    this.redisClient = null;
+    this.redisConnectPromise = null;
+    if (!client) return;
+    activeNotifierRedisClients.delete(client);
+    try {
+      await client.quit();
+    } catch {
+      client.disconnect();
+    }
+  }
+
   private async publishRedisDeployEvent(
     channel: string,
     message: string,
@@ -151,30 +227,12 @@ export class DefaultAiModelDeployNotifier implements AiModelDeployNotifier {
       return false;
     }
 
-    const client = new IORedis({
-      host: envConfig.redis.host,
-      port: envConfig.redis.port,
-      password: envConfig.redis.password,
-      lazyConnect: true,
-      connectTimeout: Math.min(this.timeoutMs, 1500),
-      maxRetriesPerRequest: 1,
-      enableOfflineQueue: false,
-      retryStrategy: () => null,
-    });
-    client.on("error", () => {});
-
     try {
-      await client.connect();
+      const client = await this.getConnectedRedisClient();
       await client.publish(channel, message);
       return true;
     } catch {
       return false;
-    } finally {
-      try {
-        await client.quit();
-      } catch {
-        client.disconnect();
-      }
     }
   }
 
@@ -413,7 +471,16 @@ export class ReportingService {
     }
   }
 
-  private resolveTenantSiteFilter<T extends { siteId?: string }>(
+  async close(): Promise<void> {
+    const notifier = this.aiModelDeployNotifier as AiModelDeployNotifier & {
+      close?: () => Promise<void>;
+    };
+    if (typeof notifier?.close === "function") {
+      await notifier.close();
+    }
+  }
+
+  private resolveTenantSiteFilter<T extends { siteId?: string; siteIds?: string[] }>(
     filter: T,
     user?: { role?: string; siteIds?: string[]; siteId?: string },
   ): T {
@@ -439,10 +506,17 @@ export class ReportingService {
       );
     }
 
-    if (!filter.siteId && permittedSites.length > 0) {
+    if (!filter.siteId && permittedSites.length === 1) {
       return {
         ...filter,
         siteId: permittedSites[0],
+      };
+    }
+
+    if (!filter.siteId && permittedSites.length > 1) {
+      return {
+        ...filter,
+        siteIds: permittedSites,
       };
     }
 
@@ -462,7 +536,26 @@ export class ReportingService {
     const summaryPromise = this.repository.getIncidentSummary(scopedFilter, callOptions);
 
     // 2. Lấy Camera Status Counts từ Camera Service via HTTP
-    const cameraStatusPromise = this.fetchCameraStatusCounts(scopedFilter.siteId, callOptions);
+    const cameraStatusPromise =
+      !scopedFilter.siteId &&
+      scopedFilter.siteIds &&
+      scopedFilter.siteIds.length > 0
+        ? Promise.all(
+            scopedFilter.siteIds.map((sid) =>
+              this.fetchCameraStatusCounts(sid, callOptions),
+            ),
+          ).then((counts) =>
+            counts.reduce<CameraStatusSummaryDto>(
+              (acc, cur) => {
+                acc.online += cur.online;
+                acc.offline += cur.offline;
+                acc.total = acc.online + acc.offline;
+                return acc;
+              },
+              { total: 0, online: 0, offline: 0 },
+            ),
+          )
+        : this.fetchCameraStatusCounts(scopedFilter.siteId, callOptions);
 
     // 3. Lấy Active AI Model từ CSDL nội bộ
     const activeModelPromise = this.repository.findActiveModelDetails();
@@ -630,11 +723,17 @@ export class ReportingService {
   ): Promise<AiPerformanceStatDto[]> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
 
-    if (scopedFilter.siteId) {
-      const siteCameraIds = await this.fetchSiteCameraIds(
-        scopedFilter.siteId,
-        callOptions,
+    const targetSiteIds = scopedFilter.siteId
+      ? [scopedFilter.siteId]
+      : scopedFilter.siteIds && scopedFilter.siteIds.length > 0
+        ? scopedFilter.siteIds
+        : null;
+
+    if (targetSiteIds) {
+      const siteCameraLists = await Promise.all(
+        targetSiteIds.map((sid) => this.fetchSiteCameraIds(sid, callOptions)),
       );
+      const siteCameraIds = Array.from(new Set(siteCameraLists.flat()));
       if (scopedFilter.cameraId && !siteCameraIds.includes(scopedFilter.cameraId)) {
         if (user && user.role !== ROLES.ADMIN && user.role !== "ADMIN") {
           throw new AppError(
@@ -954,8 +1053,10 @@ export class ReportingService {
 
   // ── 4. Report Templates ────────────────────────────────────────────────────
 
-  async listReportTemplates(): Promise<ReportTemplateDto[]> {
-    return this.repository.findReportTemplates();
+  async listReportTemplates(
+    query?: ListPaginationQueryDto,
+  ): Promise<PaginatedResultDto<ReportTemplateDto>> {
+    return this.repository.findReportTemplates(query);
   }
 
   async getReportTemplateById(id: string): Promise<ReportTemplateDto> {
@@ -1351,8 +1452,10 @@ export class ReportingService {
 
   // ── 6. AI Models & Governance ──────────────────────────────────────────────
 
-  async listAiModels(): Promise<AiModelDto[]> {
-    return this.repository.findAiModels();
+  async listAiModels(
+    query?: ListPaginationQueryDto,
+  ): Promise<PaginatedResultDto<AiModelDto>> {
+    return this.repository.findAiModels(query);
   }
 
   async getAiModelById(id: string): Promise<AiModelDto> {

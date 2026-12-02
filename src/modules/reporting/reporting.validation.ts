@@ -13,6 +13,17 @@ const semverRegex = /^v?\d+\.\d+\.\d+$/;
 const codeRegex = /^[A-Za-z0-9_.-]+$/;
 const MAX_DATE_RANGE_DAYS = 90;
 
+export function isValidCalendarDate(val: string): boolean {
+  if (!dateRegex.test(val)) return false;
+  const [y, m, d] = val.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 export function isDateRangeWithinDays(
   startDate?: string,
   endDate?: string,
@@ -21,6 +32,7 @@ export function isDateRangeWithinDays(
   if (!startDate || !endDate) return true;
   const start = new Date(startDate).getTime();
   const end = new Date(endDate).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end)) return false;
   const diffDays = (end - start) / (1000 * 3600 * 24);
   return diffDays <= maxDays;
 }
@@ -33,10 +45,12 @@ export const dashboardKpiFilterSchema = z
     startDate: z
       .string()
       .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
       .optional(),
     endDate: z
       .string()
       .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
       .optional(),
   })
   .refine(
@@ -65,14 +79,17 @@ export const hourlyRiskFilterSchema = z
     date: z
       .string()
       .regex(dateRegex, "date must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "date must be a valid calendar date")
       .optional(),
     startDate: z
       .string()
       .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
       .optional(),
     endDate: z
       .string()
       .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
       .optional(),
   })
   .refine(
@@ -101,10 +118,12 @@ export const dashboardFilterSchema = z
     startDate: z
       .string()
       .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
       .optional(),
     endDate: z
       .string()
       .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
       .optional(),
   })
   .refine(
@@ -133,10 +152,12 @@ export const trendsFilterSchema = z
     startDate: z
       .string()
       .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
       .optional(),
     endDate: z
       .string()
       .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
       .optional(),
     groupBy: z
       .enum([
@@ -172,10 +193,12 @@ export const cameraStatsFilterSchema = z
     startDate: z
       .string()
       .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
       .optional(),
     endDate: z
       .string()
       .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
       .optional(),
     limit: z.coerce.number().int().min(1).max(50).default(10),
   })
@@ -206,10 +229,12 @@ export const aiPerformanceFilterSchema = z
     startDate: z
       .string()
       .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
       .optional(),
     endDate: z
       .string()
       .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
       .optional(),
   })
   .refine(
@@ -237,7 +262,10 @@ export const recordAiPerformanceSchema = z.object({
   modelVersionId: z.string().uuid("Invalid modelVersionId UUID format").optional(),
   statDate: z
     .string()
-    .regex(dateRegex, "statDate must be in YYYY-MM-DD format")
+    .regex(dateRegex, "statDate must be in YYYY-MM-DD format").refine(
+    isValidCalendarDate,
+    "statDate must be a valid calendar date",
+  )
     .optional(),
   fps: z.coerce
     .number()
@@ -278,7 +306,10 @@ export const recordAiPerformanceSchema = z.object({
 
 export const aggregateDailySchema = z.object({
   siteId: z.string().uuid("Invalid siteId UUID format"),
-  statDate: z.string().regex(dateRegex, "statDate must be in YYYY-MM-DD format"),
+  statDate: z.string().regex(dateRegex, "statDate must be in YYYY-MM-DD format").refine(
+    isValidCalendarDate,
+    "statDate must be a valid calendar date",
+  ),
 });
 
 // ── 2. Report Templates & Generations Schemas ─────────────────────────────────
@@ -321,15 +352,24 @@ export const generateReportSchema = z
     ]),
     periodStart: z
       .string()
-      .regex(dateRegex, "periodStart must be in YYYY-MM-DD format"),
+      .regex(dateRegex, "periodStart must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "periodStart must be a valid calendar date"),
     periodEnd: z
       .string()
-      .regex(dateRegex, "periodEnd must be in YYYY-MM-DD format"),
+      .regex(dateRegex, "periodEnd must be in YYYY-MM-DD format")
+      .refine(isValidCalendarDate, "periodEnd must be a valid calendar date"),
   })
   .refine((data) => data.periodStart <= data.periodEnd, {
     message: "periodEnd must be equal to or greater than periodStart",
     path: ["periodEnd"],
-  });
+  })
+  .refine(
+    (data) => isDateRangeWithinDays(data.periodStart, data.periodEnd),
+    {
+      message: "Khoảng thời gian báo cáo không được vượt quá 90 ngày",
+      path: ["periodEnd"],
+    },
+  );
 
 export const reportHistoryQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -436,4 +476,18 @@ export const versionIdParamSchema = z.object({
 export const ingestStatisticEventSchema = z.object({
   eventType: z.string().trim().min(1, "eventType is required").max(100),
   payload: z.record(z.unknown()),
+});
+
+const emptyStringToUndefined = (val: unknown) =>
+  typeof val === "string" && val.trim() === "" ? undefined : val;
+
+export const listPaginationQuerySchema = z.object({
+  page: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce.number().int().min(1).default(1),
+  ),
+  limit: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce.number().int().min(1).max(100).default(20),
+  ),
 });

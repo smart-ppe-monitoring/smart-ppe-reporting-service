@@ -14,6 +14,7 @@ import {
   reportingPrisma,
   ensureDefaultReportTemplates,
 } from "./database/reporting.client";
+import { closeAiModelDeployNotifierRedis } from "./modules/reporting/reporting.service";
 
 const PORT = envConfig.reporting.port || 8894;
 
@@ -76,7 +77,13 @@ export async function handleReportingShutdown(signal: string): Promise<void> {
       });
     });
 
-    // 3. Disconnect database client
+    // 3. Close cached Redis clients & disconnect database client
+    await closeAiModelDeployNotifierRedis().catch((err: unknown) => {
+      console.warn(
+        "[Reporting Service] Error closing AI deploy notifier Redis client:",
+        (err as Error)?.message || err,
+      );
+    });
     await reportingPrisma.$disconnect().catch((err: unknown) => {
       console.warn(
         "[Reporting Service] Error disconnecting reportingPrisma:",

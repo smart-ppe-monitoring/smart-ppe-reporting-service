@@ -42,6 +42,7 @@ import {
   AggregatedReportDataDto,
   ActiveModelSummaryDto,
   IncidentAnalyticsSummaryPayload,
+  ListPaginationQueryDto,
 } from "./reporting.dto";
 import { envConfig } from "../../config/env.config";
 import { fetchInternalService } from "../../common/helpers/http-client.helper";
@@ -228,6 +229,31 @@ export class ReportingRepository {
     filter: DashboardFilterDto,
     callOptions?: ReportingCallOptions,
   ): Promise<any[] | null> {
+    if (!filter.siteId && filter.siteIds && filter.siteIds.length > 0) {
+      const perSiteLists = await Promise.all(
+        filter.siteIds.map((sid) =>
+          this.fetchRealtimeIncidentsFromIncidentService(
+            { ...filter, siteId: sid, siteIds: undefined },
+            callOptions,
+          ),
+        ),
+      );
+      const nonNull = perSiteLists.filter(
+        (items): items is any[] => Array.isArray(items),
+      );
+      if (nonNull.length === 0) return null;
+      const deduped = new Map<string, any>();
+      const noIdItems: any[] = [];
+      for (const item of nonNull.flat()) {
+        if (item?.id) {
+          deduped.set(String(item.id), item);
+        } else {
+          noIdItems.push(item);
+        }
+      }
+      return [...deduped.values(), ...noIdItems];
+    }
+
     try {
       const queryParams = new URLSearchParams();
       queryParams.set("page", "1");
@@ -470,6 +496,15 @@ export class ReportingRepository {
       const incSiteId =
         typeof inc?.siteId === "string" ? inc.siteId.trim() : "";
       if (filter.siteId && incSiteId && incSiteId !== filter.siteId) {
+        return false;
+      }
+      if (
+        !filter.siteId &&
+        filter.siteIds &&
+        filter.siteIds.length > 0 &&
+        incSiteId &&
+        !filter.siteIds.includes(incSiteId)
+      ) {
         return false;
       }
 
@@ -806,6 +841,8 @@ export class ReportingRepository {
     const where: any = {};
     if (filter.siteId) {
       where.siteId = filter.siteId;
+    } else if (filter.siteIds && filter.siteIds.length > 0) {
+      where.siteId = { in: filter.siteIds };
     }
     if (filter.startDate || filter.endDate) {
       where.statDate = {};
@@ -1107,17 +1144,42 @@ export class ReportingRepository {
 
     let populatedFromServerAnalytics = false;
     if (this.shouldPreferServerSideAnalytics(callOptions)) {
-      const analytics = await this.fetchServerSideAnalyticsFromIncidentService(
-        {
-          siteId: filter.siteId,
-          startDate: startOfDay.toISOString(),
-          endDate: endOfDay.toISOString(),
-        },
-        callOptions,
-      );
-      if (analytics && Array.isArray(analytics.byHour)) {
-        populatedFromServerAnalytics = true;
-        for (const hRow of analytics.byHour) {
+      const analyticsByHourRows: any[] = [];
+      if (!filter.siteId && filter.siteIds && filter.siteIds.length > 0) {
+        const analyticsList = await Promise.all(
+          filter.siteIds.map((sid) =>
+            this.fetchServerSideAnalyticsFromIncidentService(
+              {
+                siteId: sid,
+                startDate: startOfDay.toISOString(),
+                endDate: endOfDay.toISOString(),
+              },
+              callOptions,
+            ),
+          ),
+        );
+        for (const a of analyticsList) {
+          if (a && Array.isArray(a.byHour)) {
+            populatedFromServerAnalytics = true;
+            analyticsByHourRows.push(...a.byHour);
+          }
+        }
+      } else {
+        const analytics = await this.fetchServerSideAnalyticsFromIncidentService(
+          {
+            siteId: filter.siteId,
+            startDate: startOfDay.toISOString(),
+            endDate: endOfDay.toISOString(),
+          },
+          callOptions,
+        );
+        if (analytics && Array.isArray(analytics.byHour)) {
+          populatedFromServerAnalytics = true;
+          analyticsByHourRows.push(...analytics.byHour);
+        }
+      }
+      if (populatedFromServerAnalytics) {
+        for (const hRow of analyticsByHourRows) {
           const hour = Number(hRow.hour);
           if (hour >= 0 && hour < 24) {
             const item = hourly[hour];
@@ -1141,6 +1203,7 @@ export class ReportingRepository {
       : await this.resolveRealtimeIncidents(
           {
             siteId: filter.siteId,
+            siteIds: filter.siteIds,
             startDate: startOfDay.toISOString(),
             endDate: endOfDay.toISOString(),
           },
@@ -1286,6 +1349,8 @@ export class ReportingRepository {
     const where: any = {};
     if (filter.siteId) {
       where.siteId = filter.siteId;
+    } else if (filter.siteIds && filter.siteIds.length > 0) {
+      where.siteId = { in: filter.siteIds };
     }
     if (filter.startDate || filter.endDate) {
       where.statDate = {};
@@ -1442,6 +1507,8 @@ export class ReportingRepository {
     const where: any = {};
     if (filter.siteId) {
       where.siteId = filter.siteId;
+    } else if (filter.siteIds && filter.siteIds.length > 0) {
+      where.siteId = { in: filter.siteIds };
     }
     if (filter.startDate || filter.endDate) {
       where.statDate = {};
@@ -1618,6 +1685,8 @@ export class ReportingRepository {
     };
     if (filter.siteId) {
       where.siteId = filter.siteId;
+    } else if (filter.siteIds && filter.siteIds.length > 0) {
+      where.siteId = { in: filter.siteIds };
     }
     if (filter.startDate || filter.endDate) {
       where.statDate = {};
@@ -2123,24 +2192,40 @@ export class ReportingRepository {
 
   // ── 7. Report Templates ────────────────────────────────────────────────────
 
-  async findReportTemplates(): Promise<ReportTemplateDto[]> {
-    const list = await this.prisma.reportTemplate.findMany({
-      orderBy: { createdAt: "desc" },
-    });
-    return list.map((t) => ({
-      id: t.id,
-      name: t.name,
-      code: t.code,
-      description: t.description,
-      filePath: t.filePath,
-      fileName: t.fileName,
-      fileType: t.fileType,
-      version: t.version,
-      status: t.status,
-      createdBy: t.createdBy,
-      createdAt: t.createdAt.toISOString(),
-      updatedAt: t.updatedAt.toISOString(),
-    }));
+  async findReportTemplates(
+    query: ListPaginationQueryDto = {},
+  ): Promise<PaginatedResultDto<ReportTemplateDto>> {
+    const { skip, take, page, limit } = calculatePaginationSkip(
+      query.page,
+      query.limit,
+    );
+
+    const [list, total] = await Promise.all([
+      this.prisma.reportTemplate.findMany({
+        orderBy: { createdAt: "desc" },
+        skip,
+        take,
+      }),
+      this.prisma.reportTemplate.count(),
+    ]);
+
+    return {
+      data: list.map((t) => ({
+        id: t.id,
+        name: t.name,
+        code: t.code,
+        description: t.description,
+        filePath: t.filePath,
+        fileName: t.fileName,
+        fileType: t.fileType,
+        version: t.version,
+        status: t.status,
+        createdBy: t.createdBy,
+        createdAt: t.createdAt.toISOString(),
+        updatedAt: t.updatedAt.toISOString(),
+      })),
+      meta: formatPaginationMeta(page, limit, total),
+    };
   }
 
   async findReportTemplateById(id: string): Promise<ReportTemplateDto | null> {
@@ -2423,38 +2508,53 @@ export class ReportingRepository {
 
   // ── 9. AI Models & Versions ────────────────────────────────────────────────
 
-  async findAiModels(): Promise<AiModelDto[]> {
-    const models = await this.prisma.aiModel.findMany({
-      include: {
-        versions: {
-          orderBy: { createdAt: "desc" },
-        },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+  async findAiModels(
+    query: ListPaginationQueryDto = {},
+  ): Promise<PaginatedResultDto<AiModelDto>> {
+    const { skip, take, page, limit } = calculatePaginationSkip(
+      query.page,
+      query.limit,
+    );
 
-    return models.map((m) => ({
-      id: m.id,
-      name: m.name,
-      code: m.code,
-      modelType: m.modelType,
-      description: m.description,
-      status: m.status,
-      createdAt: m.createdAt.toISOString(),
-      updatedAt: m.updatedAt.toISOString(),
-      versions: m.versions.map((v) => ({
-        id: v.id,
-        modelId: v.modelId,
-        version: v.version,
-        modelPath: v.modelPath,
-        framework: v.framework,
-        inputSize: v.inputSize,
-        status: v.status,
-        metrics: v.metrics as any,
-        deployedAt: v.deployedAt?.toISOString() ?? null,
-        createdAt: v.createdAt.toISOString(),
+    const [models, total] = await Promise.all([
+      this.prisma.aiModel.findMany({
+        include: {
+          versions: {
+            orderBy: { createdAt: "desc" },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+        skip,
+        take,
+      }),
+      this.prisma.aiModel.count(),
+    ]);
+
+    return {
+      data: models.map((m) => ({
+        id: m.id,
+        name: m.name,
+        code: m.code,
+        modelType: m.modelType,
+        description: m.description,
+        status: m.status,
+        createdAt: m.createdAt.toISOString(),
+        updatedAt: m.updatedAt.toISOString(),
+        versions: m.versions.map((v) => ({
+          id: v.id,
+          modelId: v.modelId,
+          version: v.version,
+          modelPath: v.modelPath,
+          framework: v.framework,
+          inputSize: v.inputSize,
+          status: v.status,
+          metrics: v.metrics as any,
+          deployedAt: v.deployedAt?.toISOString() ?? null,
+          createdAt: v.createdAt.toISOString(),
+        })),
       })),
-    }));
+      meta: formatPaginationMeta(page, limit, total),
+    };
   }
 
   async findAiModelById(id: string): Promise<AiModelDto | null> {
@@ -2653,11 +2753,43 @@ export class ReportingRepository {
     versionId: string,
   ): Promise<AiModelVersionDto> {
     return this.prisma.$transaction(async (tx) => {
-      // Đánh dấu các version cũ cùng model là ARCHIVED
+      // GRP-P2-02: Khóa dòng ai_models bằng SELECT ... FOR UPDATE để tuần tự hóa deploy đồng thời
+      const lockedModels = await tx.$queryRaw<
+        Array<{ id: string; status: string }>
+      >`SELECT id, status FROM "ai_models" WHERE id = ${modelId}::uuid FOR UPDATE`;
+      const parentModel = lockedModels?.[0];
+      if (!parentModel) {
+        throw new AppError(
+          "AI Model not found",
+          404,
+          ERROR_CODE.AI_MODEL_NOT_FOUND,
+        );
+      }
+      if (parentModel.status !== AI_MODEL_STATUS.ACTIVE) {
+        throw new AppError(
+          `Không thể triển khai mô hình AI đang ở trạng thái ${parentModel.status}`,
+          400,
+          ERROR_CODE.BAD_REQUEST,
+        );
+      }
+
+      const targetVersion = await tx.aiModelVersion.findFirst({
+        where: { id: versionId, modelId },
+      });
+      if (!targetVersion) {
+        throw new AppError(
+          "AI Model Version not found for model",
+          404,
+          ERROR_CODE.AI_MODEL_VERSION_NOT_FOUND,
+        );
+      }
+
+      // Đánh dấu các version DEPLOYED khác cùng model là ARCHIVED
       await tx.aiModelVersion.updateMany({
         where: {
           modelId,
           status: AI_MODEL_VERSION_STATUS.DEPLOYED,
+          id: { not: versionId },
         },
         data: {
           status: AI_MODEL_VERSION_STATUS.ARCHIVED,

@@ -272,15 +272,16 @@ export class ReportingController {
   // ── 2. Report Templates & Generations Endpoints ─────────────────────────────
 
   listReportTemplates = async (
-    _req: Request,
+    req: Request,
     res: Response,
     next: NextFunction,
   ) => {
     try {
-      const templates = await this.service.listReportTemplates();
+      const result = await this.service.listReportTemplates(req.query as any);
       return res.status(200).json({
         success: true,
-        data: templates,
+        data: result.data,
+        meta: result.meta,
       });
     } catch (error) {
       return next(error);
@@ -447,15 +448,16 @@ export class ReportingController {
   // ── 3. AI Models & Governance Endpoints ─────────────────────────────────────
 
   listAiModels = async (
-    _req: Request,
+    req: Request,
     res: Response,
     next: NextFunction,
   ) => {
     try {
-      const models = await this.service.listAiModels();
+      const result = await this.service.listAiModels(req.query as any);
       return res.status(200).json({
         success: true,
-        data: models,
+        data: result.data,
+        meta: result.meta,
       });
     } catch (error) {
       return next(error);

@@ -26,6 +26,7 @@ import {
   createAiModelVersionSchema,
   activeModelVersionQuerySchema,
   ingestStatisticEventSchema,
+  listPaginationQuerySchema,
   uuidParamSchema,
   modelVersionParamSchema,
   versionIdParamSchema,
@@ -128,6 +129,7 @@ reportRouter.use(maintenanceGuard());
 reportRouter.get(
   "/templates",
   requirePermission(PERMISSIONS.PPE_REPORTING_READ),
+  validate(listPaginationQuerySchema, "query"),
   controller.listReportTemplates,
 );
 
@@ -224,6 +226,7 @@ aiModelRouter.get(
 aiModelRouter.get(
   "/",
   requirePermission(PERMISSIONS.PPE_MODEL_READ),
+  validate(listPaginationQuerySchema, "query"),
   controller.listAiModels,
 );
 

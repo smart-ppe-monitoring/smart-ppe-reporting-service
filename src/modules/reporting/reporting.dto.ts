@@ -21,6 +21,7 @@ export interface PaginatedResultDto<T> {
 
 export interface DashboardFilterDto {
   siteId?: string;
+  siteIds?: string[];
   startDate?: string;
   endDate?: string;
 }
@@ -35,6 +36,7 @@ export interface CameraStatsFilterDto extends DashboardFilterDto {
 
 export interface HourlyRiskFilterDto {
   siteId?: string;
+  siteIds?: string[];
   date?: string;
   startDate?: string;
   endDate?: string;
@@ -86,10 +88,16 @@ export interface HourlyRiskResponseDto {
 
 export interface AiPerformanceFilterDto {
   siteId?: string;
+  siteIds?: string[];
   cameraId?: string;
   cameraIds?: string[];
   startDate?: string;
   endDate?: string;
+}
+
+export interface ListPaginationQueryDto {
+  page?: number;
+  limit?: number;
 }
 
 export interface IncidentAnalyticsSummaryPayload {
