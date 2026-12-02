@@ -79,7 +79,7 @@ describe("Issue #4: Full CSV Export, Viewer Site-Tenancy Download & Multi-Site H
     },
     violationsBreakdown: [
       {
-        violationType: "NO_HARD_HAT",
+        violationType: "NO_HELMET",
         count: 12,
         percentage: 63.16,
         severityBreakdown: {
@@ -144,7 +144,7 @@ describe("Issue #4: Full CSV Export, Viewer Site-Tenancy Download & Multi-Site H
       assert.ok(text.includes("PHÂN BỔ MỨC ĐỘ NGHIÊM TRỌNG & SLA"));
       assert.ok(text.includes("CRITICAL,4,3,15,12"));
       assert.ok(text.includes("II. PHÂN BỔ VI PHẠM THEO LOẠI TRANG BỊ BẢO HỘ (PPE)"));
-      assert.ok(text.includes("1,NO_HARD_HAT,12,63.16,2,5,5"));
+      assert.ok(text.includes("1,NO_HELMET,12,63.16,2,5,5"));
       assert.ok(text.includes("III. BẢNG XẾP HẠNG ĐIỂM NÓNG CAMERA VI PHẠM"));
       assert.ok(
         text.includes("1,019447e1-8892-7000-8000-000000000055,14,11,3,10"),
@@ -331,7 +331,7 @@ describe("Issue #4: Full CSV Export, Viewer Site-Tenancy Download & Multi-Site H
       assert.strictEqual(contentRes.contentType, "text/csv");
       const text = contentRes.content.toString("utf-8");
       assert.ok(text.includes("Tỷ lệ tuân thủ HSE,88.5,%"));
-      assert.ok(text.includes("NO_HARD_HAT"));
+      assert.ok(text.includes("NO_HELMET"));
     });
 
     it("should reject user assigned to a different siteId with 403 FORBIDDEN (even if author)", async () => {
@@ -734,7 +734,7 @@ describe("Issue #4: Full CSV Export, Viewer Site-Tenancy Download & Multi-Site H
         data: {
           siteId: liveSiteA,
           cameraId: liveCameraId,
-          violationType: "NO_HARD_HAT",
+          violationType: "NO_HELMET",
           severity: "HIGH",
           statDate,
           totalCount: 10,
@@ -884,7 +884,7 @@ describe("Issue #4: Full CSV Export, Viewer Site-Tenancy Download & Multi-Site H
       assert.ok(csvText.includes("Báo cáo CSV Kiểm thử Live"));
       assert.ok(csvText.includes("Tổng số sự cố ghi nhận,20,vụ"));
       assert.ok(csvText.includes("Tỷ lệ tuân thủ HSE,25,%"));
-      assert.ok(csvText.includes("NO_HARD_HAT"));
+      assert.ok(csvText.includes("NO_HELMET"));
       assert.ok(csvText.includes("NO_SAFETY_VEST"));
       assert.ok(csvText.includes(liveCameraId));
       const expectedWeekKey = getIsoWeekString(

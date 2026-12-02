@@ -143,7 +143,7 @@ const realDailyReport: AggregatedReportDataDto = {
   },
   violationsBreakdown: [
     {
-      violationType: "Không đội mũ bảo hộ (NO_HARD_HAT)",
+      violationType: "Không đội mũ bảo hộ (NO_HELMET)",
       count: 9,
       percentage: 60.0,
       severityBreakdown: {
@@ -288,7 +288,7 @@ const realWeeklyReport: AggregatedReportDataDto = {
   },
   violationsBreakdown: [
     {
-      violationType: "Không đội mũ bảo hộ (NO_HARD_HAT)",
+      violationType: "Không đội mũ bảo hộ (NO_HELMET)",
       count: 46,
       percentage: 56.1,
       severityBreakdown: {
@@ -473,7 +473,7 @@ const realMonthlyExcelReport: AggregatedReportDataDto = {
   },
   violationsBreakdown: [
     {
-      violationType: "Không đội mũ bảo hộ lao động (NO_HARD_HAT)",
+      violationType: "Không đội mũ bảo hộ lao động (NO_HELMET)",
       count: 215,
       percentage: 56.28,
       severityBreakdown: {
@@ -673,7 +673,7 @@ const realViolationAiReport: AggregatedReportDataDto = {
   },
   violationsBreakdown: [
     {
-      violationType: "Thiếu mũ bảo hộ lao động (NO_HARD_HAT)",
+      violationType: "Thiếu mũ bảo hộ lao động (NO_HELMET)",
       count: 260,
       percentage: 56.28,
       severityBreakdown: {

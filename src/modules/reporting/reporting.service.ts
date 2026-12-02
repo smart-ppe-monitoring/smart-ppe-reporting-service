@@ -54,6 +54,7 @@ import {
 } from "../../common/constants/audit-log.constant";
 import { EVENT_NAMES } from "../../common/constants/event.constant";
 import { GATEWAY_HEADERS } from "../../common/constants/gateway.constant";
+import { VIOLATION_TYPE } from "../../common/constants/incident.constant";
 import { envConfig } from "../../config/env.config";
 import { fetchInternalService } from "../../common/helpers/http-client.helper";
 
@@ -953,7 +954,7 @@ export class ReportingService {
     );
     const violations = payload.violations || [
       {
-        violationType: payload.violationType || "NO_HARD_HAT",
+        violationType: payload.violationType || VIOLATION_TYPE.NO_HELMET,
         severity: payload.severity || payload.summary?.highestSeverity || "HIGH",
       },
     ];
@@ -1007,7 +1008,7 @@ export class ReportingService {
     const violationType =
       typeof payload.violationType === "string"
         ? payload.violationType
-        : "NO_HELMET";
+        : VIOLATION_TYPE.NO_HELMET;
     const severity =
       typeof payload.severity === "string" ? payload.severity : "MEDIUM";
 

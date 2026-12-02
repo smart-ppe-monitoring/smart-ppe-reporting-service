@@ -190,7 +190,7 @@ describe("Security Patch Verification: SEC-23, SEC-24, SEC-25, SEC-26", () => {
           await service.getReportGenerationContent(
             sampleReport.id,
             "018f0a00-0000-7000-8000-000000000999", // Other user
-            ROLES.OPERATOR,
+            ROLES.SAFETY_OFFICER,
           );
         },
         (err: any) => {

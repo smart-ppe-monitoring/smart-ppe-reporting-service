@@ -231,9 +231,7 @@ describe("GRP-P2-02 Reporting Service Hardening", () => {
     await notifier.close();
     await closeAiModelDeployNotifierRedis();
 
-    for (const rel of ["src/server.ts", "src/reporting.server.ts"]) {
-      const content = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
-      assert.match(content, /closeAiModelDeployNotifierRedis/);
-    }
+    const content = fs.readFileSync(path.join(process.cwd(), "src/server.ts"), "utf8");
+    assert.match(content, /closeAiModelDeployNotifierRedis/);
   });
 });

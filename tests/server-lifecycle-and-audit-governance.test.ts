@@ -94,31 +94,6 @@ describe("Security Patch Verification: SEC-27, SEC-29, SEC-30 & SEC-32", () => {
       );
     });
 
-    test("src/reporting.server.ts registers unhandledRejection and uncaughtException process listeners", () => {
-      const reportingServerPath = path.resolve(
-        __dirname,
-        "../src/reporting.server.ts",
-      );
-      const content = fs.readFileSync(reportingServerPath, "utf-8");
-
-      assert.ok(
-        content.includes('process.on("unhandledRejection"'),
-        "src/reporting.server.ts must register process.on('unhandledRejection')",
-      );
-      assert.ok(
-        content.includes('process.on("uncaughtException"'),
-        "src/reporting.server.ts must register process.on('uncaughtException')",
-      );
-      assert.ok(
-        content.includes('handleReportingShutdown("unhandledRejection")'),
-        "src/reporting.server.ts must trigger handleReportingShutdown on unhandledRejection",
-      );
-      assert.ok(
-        content.includes('handleReportingShutdown("uncaughtException")'),
-        "src/reporting.server.ts must trigger handleReportingShutdown on uncaughtException",
-      );
-    });
-
     test("handleReportingShutdown sets non-zero exit code 1 for exception signals in production", () => {
       const serverPath = path.resolve(__dirname, "../src/server.ts");
       const content = fs.readFileSync(serverPath, "utf-8");

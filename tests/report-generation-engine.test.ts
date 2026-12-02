@@ -33,7 +33,7 @@ describe("Production-Grade Report Generation Engines (PDF & Excel)", () => {
     },
     violationsBreakdown: [
       {
-        violationType: "NO_HARD_HAT",
+        violationType: "NO_HELMET",
         count: 7,
         percentage: 58.33,
         severityBreakdown: {

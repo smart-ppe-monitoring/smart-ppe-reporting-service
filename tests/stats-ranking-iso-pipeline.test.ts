@@ -22,7 +22,7 @@ describe("Security Patch Verification: SEC-36, SEC-37, SEC-38", () => {
       await service.ingestViolationStatistic({
         siteId: "018f0a00-0000-7000-8000-000000000001",
         cameraId: "018f0a00-0000-7000-8000-000000000002",
-        violationType: "NO_HARD_HAT",
+        violationType: "NO_HELMET",
         severity: "HIGH",
         statDate: "2026-10-15",
         totalCount: 5,
@@ -33,7 +33,7 @@ describe("Security Patch Verification: SEC-36, SEC-37, SEC-38", () => {
       assert(upsertPayload);
       assert.equal(upsertPayload.siteId, "018f0a00-0000-7000-8000-000000000001");
       assert.equal(upsertPayload.cameraId, "018f0a00-0000-7000-8000-000000000002");
-      assert.equal(upsertPayload.violationType, "NO_HARD_HAT");
+      assert.equal(upsertPayload.violationType, "NO_HELMET");
       assert.equal(upsertPayload.severity, "HIGH");
       assert.equal(upsertPayload.totalCount, 5);
       assert.equal(upsertPayload.confirmedCount, 3);
@@ -63,7 +63,7 @@ describe("Security Patch Verification: SEC-36, SEC-37, SEC-38", () => {
           site: { id: "site-alpha", code: "SA", name: "Site Alpha" },
           camera: { id: "cam-gate-1", code: "CG1", name: "Gate 1", zone: "Zone A" },
           violations: [
-            { violationType: "NO_HARD_HAT", severity: "HIGH" },
+            { violationType: "NO_HELMET", severity: "HIGH" },
             { violationType: "NO_SAFETY_VEST", severity: "MEDIUM" },
           ],
           summary: { totalPersons: 1, totalViolations: 2, highestSeverity: "HIGH" },
@@ -73,7 +73,7 @@ describe("Security Patch Verification: SEC-36, SEC-37, SEC-38", () => {
       await service.handleViolationDetectedEvent(fakeKafkaEvent);
 
       assert.equal(recorded.length, 2);
-      assert.equal(recorded[0].violationType, "NO_HARD_HAT");
+      assert.equal(recorded[0].violationType, "NO_HELMET");
       assert.equal(recorded[0].siteId, "site-alpha");
       assert.equal(recorded[0].cameraId, "cam-gate-1");
       assert.equal(recorded[1].violationType, "NO_SAFETY_VEST");
@@ -88,7 +88,7 @@ describe("Security Patch Verification: SEC-36, SEC-37, SEC-38", () => {
             id: "existing-rep-stat",
             siteId: "site-1",
             cameraId: "cam-1",
-            violationType: "NO_HARD_HAT",
+            violationType: "NO_HELMET",
             severity: "HIGH",
             statDate: new Date("2026-10-15"),
             totalCount: 10,
@@ -106,7 +106,7 @@ describe("Security Patch Verification: SEC-36, SEC-37, SEC-38", () => {
       await repo.upsertReportStatistic({
         siteId: "site-1",
         cameraId: "cam-1",
-        violationType: "NO_HARD_HAT",
+        violationType: "NO_HELMET",
         severity: "HIGH",
         statDate: new Date("2026-10-15"),
         totalCount: 2,
@@ -186,7 +186,7 @@ describe("Security Patch Verification: SEC-36, SEC-37, SEC-38", () => {
               id: "stat-cam-1",
               siteId: "site-1",
               cameraId: "cam-unreviewed-123",
-              violationType: "NO_HARD_HAT",
+              violationType: "NO_HELMET",
               severity: "HIGH",
               statDate: new Date("2026-10-01"),
               totalCount: 10,
@@ -248,7 +248,7 @@ describe("Security Patch Verification: SEC-36, SEC-37, SEC-38", () => {
               id: "stat-1",
               siteId: "site-1",
               cameraId: "cam-low-traffic",
-              violationType: "NO_HARD_HAT",
+              violationType: "NO_HELMET",
               severity: "HIGH",
               statDate: new Date("2026-10-01"),
               totalCount: 3,
@@ -259,7 +259,7 @@ describe("Security Patch Verification: SEC-36, SEC-37, SEC-38", () => {
               id: "stat-2",
               siteId: "site-1",
               cameraId: "cam-high-risk",
-              violationType: "NO_HARD_HAT",
+              violationType: "NO_HELMET",
               severity: "HIGH",
               statDate: new Date("2026-10-01"),
               totalCount: 25,
