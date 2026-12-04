@@ -149,6 +149,7 @@ describe("Security Patch Verification: SEC-23, SEC-24, SEC-25, SEC-26", () => {
         sampleReport.id,
         "018f0a00-0000-7000-8000-000000000123",
         ROLES.SITE_MANAGER,
+        [sampleReport.siteId],
       );
 
       // Must NOT point to /api/v1/files/download/... which routes to media service
@@ -169,6 +170,8 @@ describe("Security Patch Verification: SEC-23, SEC-24, SEC-25, SEC-26", () => {
         sampleReport.id,
         "018f0a00-0000-7000-8000-000000000123",
         ROLES.SITE_MANAGER,
+        undefined,
+        [sampleReport.siteId],
       );
 
       assert(Buffer.isBuffer(contentResult.content));

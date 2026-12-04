@@ -265,15 +265,37 @@ describe("RPT-P1-01: Fail-Closed BOLA, AI Performance Site Scoping, Real Rollup 
 
     await service.handleIncidentLifecycleEvent({
       eventType: "ppe.incident.created",
-      payload: { siteId: siteA, cameraId: camA1, violationType: "NO_VEST", severity: "MEDIUM" },
+      payload: {
+        siteId: siteA,
+        cameraId: camA1,
+        violationType: "NO_VEST",
+        severity: "MEDIUM",
+        detectedAt: "2026-12-01T08:00:00.000Z",
+      },
     });
     await service.handleIncidentLifecycleEvent({
       eventType: "ppe.incident.status_changed",
-      payload: { siteId: siteA, cameraId: camA1, violationType: "NO_VEST", severity: "MEDIUM", newStatus: "DISMISSED" },
+      payload: {
+        siteId: siteA,
+        cameraId: camA1,
+        violationType: "NO_VEST",
+        severity: "MEDIUM",
+        detectedAt: "2026-12-01T08:00:00.000Z",
+        previousStatus: "PENDING_REVIEW",
+        newStatus: "DISMISSED",
+      },
     });
     await service.handleIncidentLifecycleEvent({
       eventType: "ppe.incident.resolved",
-      payload: { siteId: siteA, cameraId: camA1, violationType: "NO_VEST", severity: "MEDIUM", newStatus: "RESOLVED" },
+      payload: {
+        siteId: siteA,
+        cameraId: camA1,
+        violationType: "NO_VEST",
+        severity: "MEDIUM",
+        detectedAt: "2026-12-01T08:00:00.000Z",
+        previousStatus: "CONFIRMED",
+        newStatus: "RESOLVED",
+      },
     });
 
     assert.equal(upsertCalls.length, 3);

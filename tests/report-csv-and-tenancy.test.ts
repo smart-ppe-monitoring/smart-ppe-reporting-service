@@ -371,7 +371,7 @@ describe("Issue #4: Full CSV Export, Viewer Site-Tenancy Download & Multi-Site H
       );
     });
 
-    it("should fall back to author check when non-ADMIN has no site scope, and allow ADMIN across all sites", async () => {
+    it("should fail-close with 403 FORBIDDEN when non-ADMIN has empty siteIds (even if author), and allow ADMIN across all sites", async () => {
       const service = new ReportingService(mockRepo);
 
       // Unscoped non-author -> 403
@@ -386,14 +386,17 @@ describe("Issue #4: Full CSV Export, Viewer Site-Tenancy Download & Multi-Site H
         (err: any) => err.statusCode === 403,
       );
 
-      // Unscoped author -> allowed
-      const authorRes = await service.getReportGenerationDownload(
-        csvReportRecord.id,
-        authorId,
-        ROLES.USER,
-        [],
+      // Unscoped author (siteIds revoked / empty) -> 403 fail-closed
+      await assert.rejects(
+        () =>
+          service.getReportGenerationDownload(
+            csvReportRecord.id,
+            authorId,
+            ROLES.USER,
+            [],
+          ),
+        (err: any) => err.statusCode === 403,
       );
-      assert.strictEqual(authorRes.report.id, csvReportRecord.id);
 
       // ADMIN -> allowed even with unrelated/empty siteIds
       const adminRes = await service.getReportGenerationContent(

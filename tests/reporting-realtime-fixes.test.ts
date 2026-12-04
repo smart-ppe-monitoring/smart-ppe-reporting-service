@@ -378,7 +378,7 @@ describe("Reporting Realtime Fallback, Pagination, MTTR & Export Fixes", () => {
           "x-request-id": "req-export-1",
         },
         cookies: {},
-        user: { id: userId, role: ROLES.SAFETY_MANAGER },
+        user: { id: userId, role: ROLES.SAFETY_MANAGER, siteIds: [siteId] },
       };
       const res: any = {
         setHeader: () => {},

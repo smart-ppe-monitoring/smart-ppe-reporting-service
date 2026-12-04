@@ -21,6 +21,14 @@ import {
   IngestStatisticEventDto,
 } from "./reporting.dto";
 
+function sanitizeAttachmentFileName(fileName?: string | null): string {
+  const cleaned = String(fileName || "")
+    .replace(/[\r\n\x00-\x1f\x7f]+/g, "")
+    .replace(/["\\/]+/g, "_")
+    .trim();
+  return cleaned || "report_export";
+}
+
 export class ReportingController {
   private readonly service: ReportingService;
 
@@ -256,13 +264,14 @@ export class ReportingController {
     next: NextFunction,
   ) => {
     try {
-      await this.service.handleIncidentLifecycleEvent({
+      const result = await this.service.handleIncidentLifecycleEvent({
         eventType: req.body.eventType,
         payload: req.body.payload,
       });
       return res.status(202).json({
         success: true,
         message: "Statistic event ingested successfully",
+        data: result,
       });
     } catch (error) {
       return next(error);
@@ -434,10 +443,12 @@ export class ReportingController {
         callOptions,
         this.extractUserSiteIds(req),
       );
+      const safeFileName = sanitizeAttachmentFileName(file.fileName);
       res.setHeader("Content-Type", file.contentType);
+      res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader(
         "Content-Disposition",
-        `attachment; filename="${file.fileName}"`,
+        `attachment; filename="${safeFileName}"`,
       );
       return res.status(200).send(file.content);
     } catch (error) {

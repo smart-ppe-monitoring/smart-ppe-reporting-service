@@ -54,9 +54,13 @@ import {
 } from "../../common/constants/audit-log.constant";
 import { EVENT_NAMES } from "../../common/constants/event.constant";
 import { GATEWAY_HEADERS } from "../../common/constants/gateway.constant";
-import { VIOLATION_TYPE } from "../../common/constants/incident.constant";
+import {
+  INCIDENT_STATUS,
+  VIOLATION_TYPE,
+} from "../../common/constants/incident.constant";
 import { envConfig } from "../../config/env.config";
 import { fetchInternalService } from "../../common/helpers/http-client.helper";
+import { formatVietnamDate } from "../../common/helpers/date.helper";
 
 export interface AiModelDeployEventPayload {
   eventName: string;
@@ -580,27 +584,16 @@ export class ReportingService {
     // 1. Lấy Incident Summary (tích hợp Real-time Fallback từ ppe_incident_db khi cronjob chưa chạy)
     const summaryPromise = this.repository.getIncidentSummary(scopedFilter, callOptions);
 
-    // 2. Lấy Camera Status Counts từ Camera Service via HTTP
-    const cameraStatusPromise =
-      !scopedFilter.siteId &&
-      scopedFilter.siteIds &&
-      scopedFilter.siteIds.length > 0
-        ? Promise.all(
-            scopedFilter.siteIds.map((sid) =>
-              this.fetchCameraStatusCounts(sid, callOptions),
-            ),
-          ).then((counts) =>
-            counts.reduce<CameraStatusSummaryDto>(
-              (acc, cur) => {
-                acc.online += cur.online;
-                acc.offline += cur.offline;
-                acc.total = acc.online + acc.offline;
-                return acc;
-              },
-              { total: 0, online: 0, offline: 0 },
-            ),
-          )
-        : this.fetchCameraStatusCounts(scopedFilter.siteId, callOptions);
+    // 2. Lấy Camera Status Counts từ Camera Service via HTTP (ưu tiên M2M 1 lượt cho mọi site)
+    const cameraSiteScope = scopedFilter.siteId
+      ? scopedFilter.siteId
+      : scopedFilter.siteIds && scopedFilter.siteIds.length > 0
+        ? scopedFilter.siteIds
+        : undefined;
+    const cameraStatusPromise = this.fetchCameraStatusCounts(
+      cameraSiteScope,
+      callOptions,
+    );
 
     // 3. Lấy Active AI Model từ CSDL nội bộ
     const activeModelPromise = this.repository.findActiveModelDetails();
@@ -620,41 +613,132 @@ export class ReportingService {
     };
   }
 
+  private normalizeCameraStatusSummary(data: any): CameraStatusSummaryDto {
+    const online = Number(data?.online ?? 0);
+    const offline = Number(data?.offline ?? 0);
+    const total =
+      data?.total !== undefined && data?.total !== null
+        ? Number(data.total)
+        : online + offline;
+    return {
+      total: Number.isFinite(total) ? total : 0,
+      online: Number.isFinite(online) ? online : 0,
+      offline: Number.isFinite(offline) ? offline : 0,
+    };
+  }
+
   private async fetchCameraStatusCounts(
-    siteId?: string,
+    siteScope?: string | string[],
     callOptions?: { authHeader?: string; requestId?: string },
   ): Promise<CameraStatusSummaryDto> {
-    try {
-      const url = new URL(`${envConfig.camera.serviceUrl}/api/v1/cameras/status-counts`);
-      if (siteId) {
-        url.searchParams.set("siteId", siteId);
-      }
+    const uniqueSiteIds = Array.from(
+      new Set(
+        (typeof siteScope === "string"
+          ? [siteScope]
+          : Array.isArray(siteScope)
+            ? siteScope
+            : []
+        )
+          .map((id) => (typeof id === "string" ? id.trim() : ""))
+          .filter(Boolean),
+      ),
+    );
 
-      const headers: Record<string, string> = {};
+    const baseInternalHeaders: Record<string, string> = {};
+    if (callOptions?.requestId) {
+      baseInternalHeaders[GATEWAY_HEADERS.REQUEST_ID] = callOptions.requestId;
+    }
+    if (envConfig.gateway.internalSecret) {
+      baseInternalHeaders[GATEWAY_HEADERS.INTERNAL_SECRET] =
+        envConfig.gateway.internalSecret;
+    }
+
+    const internalToken = envConfig.internalService?.token?.trim() || "";
+    let shouldFallbackToPublic = !internalToken;
+
+    if (internalToken) {
+      try {
+        const m2mUrl = new URL(
+          `${envConfig.camera.serviceUrl}/api/v1/cameras/internal/status-counts`,
+        );
+        if (uniqueSiteIds.length === 1) {
+          m2mUrl.searchParams.set("siteId", uniqueSiteIds[0]);
+        } else if (uniqueSiteIds.length > 1) {
+          m2mUrl.searchParams.set("siteIds", uniqueSiteIds.join(","));
+        }
+
+        const m2mRes = await fetchInternalService<CameraStatusSummaryDto>(
+          m2mUrl.toString(),
+          {
+            headers: {
+              ...baseInternalHeaders,
+              [GATEWAY_HEADERS.INTERNAL_SERVICE_TOKEN]: internalToken,
+            },
+            timeoutMs: 3000,
+          },
+        );
+
+        if (m2mRes.ok && m2mRes.data) {
+          return this.normalizeCameraStatusSummary(m2mRes.data);
+        }
+
+        if (m2mRes.status === 404) {
+          shouldFallbackToPublic = true;
+        } else {
+          return { total: 0, online: 0, offline: 0 };
+        }
+      } catch {
+        return { total: 0, online: 0, offline: 0 };
+      }
+    }
+
+    if (shouldFallbackToPublic) {
+      const publicHeaders: Record<string, string> = { ...baseInternalHeaders };
       if (callOptions?.authHeader) {
-        headers["Authorization"] = callOptions.authHeader;
-      }
-      if (callOptions?.requestId) {
-        headers["x-request-id"] = callOptions.requestId;
-      }
-      if (envConfig.gateway.internalSecret) {
-        headers["x-gateway-secret"] = envConfig.gateway.internalSecret;
+        publicHeaders["Authorization"] = callOptions.authHeader;
       }
 
-      const res = await fetchInternalService<CameraStatusSummaryDto>(url.toString(), {
-        headers,
-        timeoutMs: 3000,
-      });
+      const fetchPublicSingle = async (
+        siteId?: string,
+      ): Promise<CameraStatusSummaryDto> => {
+        try {
+          const url = new URL(
+            `${envConfig.camera.serviceUrl}/api/v1/cameras/status-counts`,
+          );
+          if (siteId) {
+            url.searchParams.set("siteId", siteId);
+          }
+          const res = await fetchInternalService<CameraStatusSummaryDto>(
+            url.toString(),
+            {
+              headers: publicHeaders,
+              timeoutMs: 3000,
+            },
+          );
+          if (res.ok && res.data) {
+            return this.normalizeCameraStatusSummary(res.data);
+          }
+        } catch {
+          // Fallback an toàn khi camera service chưa sẵn sàng hoặc lỗi mạng
+        }
+        return { total: 0, online: 0, offline: 0 };
+      };
 
-      if (res.ok && res.data) {
-        return {
-          total: Number(res.data.total ?? 0),
-          online: Number(res.data.online ?? 0),
-          offline: Number(res.data.offline ?? 0),
-        };
+      if (uniqueSiteIds.length <= 1) {
+        return fetchPublicSingle(uniqueSiteIds[0]);
       }
-    } catch {
-      // Fallback an toàn khi camera service chưa sẵn sàng hoặc lỗi mạng
+
+      const counts = await Promise.all(
+        uniqueSiteIds.map((sid) => fetchPublicSingle(sid)),
+      );
+      return counts.reduce<CameraStatusSummaryDto>(
+        (acc, cur) => ({
+          total: acc.total + cur.total,
+          online: acc.online + cur.online,
+          offline: acc.offline + cur.offline,
+        }),
+        { total: 0, online: 0, offline: 0 },
+      );
     }
 
     return {
@@ -1154,49 +1238,82 @@ export class ReportingService {
     }
   }
 
+  private resolveStatDateFromRaw(raw: unknown): Date | null {
+    if (typeof raw !== "string" && !(raw instanceof Date)) {
+      return null;
+    }
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        const d = new Date(`${trimmed}T00:00:00.000Z`);
+        return isNaN(d.getTime()) ? null : d;
+      }
+    }
+    const parsed = raw instanceof Date ? raw : new Date(String(raw));
+    if (isNaN(parsed.getTime())) {
+      return null;
+    }
+    const vnDateStr = formatVietnamDate(parsed, "YYYY-MM-DD");
+    return new Date(`${vnDateStr}T00:00:00.000Z`);
+  }
+
   /**
    * Đồng bộ Read-Model (`report_statistics`) khi nhận sự kiện vòng đời sự cố / vi phạm từ EventBus / Kafka / M2M.
    */
   async handleIncidentLifecycleEvent(event: {
     eventType?: string;
     payload?: Record<string, any>;
-  }): Promise<void> {
+  }): Promise<{ ingested: boolean; reason?: string }> {
     const eventType = String(event?.eventType || "").trim();
     const payload = event?.payload || {};
     const siteId =
       typeof payload.siteId === "string"
-        ? payload.siteId
+        ? payload.siteId.trim()
         : typeof payload.site?.id === "string"
-          ? payload.site.id
+          ? payload.site.id.trim()
           : "";
 
-    if (!siteId) return;
+    if (!siteId) {
+      return { ingested: false, reason: "MISSING_SITE_ID" };
+    }
 
     if (eventType === EVENT_NAMES.PPE_VIOLATION_DETECTED) {
       await this.handleViolationDetectedEvent({ payload });
-      return;
+      return { ingested: true };
     }
 
-    const rawDate = payload.detectedAt || payload.resolvedAt || payload.timestamp;
-    const dateObj = rawDate ? new Date(rawDate) : new Date();
-    const statDate = new Date(
-      Date.UTC(dateObj.getUTCFullYear(), dateObj.getUTCMonth(), dateObj.getUTCDate()),
-    );
-    const cameraId =
-      typeof payload.cameraId === "string" ? payload.cameraId : null;
-    const violationType =
+    const rawViolationType =
       typeof payload.violationType === "string"
-        ? payload.violationType
-        : VIOLATION_TYPE.NO_HELMET;
-    const severity =
-      typeof payload.severity === "string" ? payload.severity : "MEDIUM";
+        ? payload.violationType.trim()
+        : "";
+    const rawSeverity =
+      typeof payload.severity === "string" ? payload.severity.trim() : "";
+    const hasExplicitCameraId =
+      payload.cameraId === null ||
+      (typeof payload.cameraId === "string" &&
+        payload.cameraId.trim().length > 0);
+
+    if (!rawViolationType || !rawSeverity || !hasExplicitCameraId) {
+      return { ingested: false, reason: "MISSING_DIMENSIONS" };
+    }
+
+    const cameraId =
+      payload.cameraId === null ? null : String(payload.cameraId).trim();
 
     if (eventType === EVENT_NAMES.PPE_INCIDENT_CREATED) {
+      const statDate = this.resolveStatDateFromRaw(
+        payload.statDate ?? payload.detectedAt ?? payload.timestamp ?? new Date(),
+      );
+      if (!statDate) {
+        return { ingested: false, reason: "MISSING_DIMENSIONS" };
+      }
+
       await this.repository.upsertReportStatistic({
         siteId,
         cameraId,
-        violationType,
-        severity,
+        violationType: rawViolationType,
+        severity: rawSeverity,
         statDate,
         totalCount: 1,
         confirmedCount: 0,
@@ -1204,31 +1321,88 @@ export class ReportingService {
         falseAlarmCount: 0,
         increment: true,
       });
-      return;
+      return { ingested: true };
     }
 
     if (
-      eventType === "ppe.incident.status_changed" ||
+      eventType === EVENT_NAMES.PPE_INCIDENT_STATUS_CHANGED ||
       eventType === EVENT_NAMES.PPE_INCIDENT_RESOLVED
     ) {
+      const statDate = this.resolveStatDateFromRaw(
+        payload.statDate ?? payload.detectedAt,
+      );
+      if (!statDate) {
+        return { ingested: false, reason: "MISSING_DIMENSIONS" };
+      }
+
+      const prevStatus = String(
+        payload.previousStatus ?? payload.oldStatus ?? "",
+      )
+        .trim()
+        .toUpperCase();
       const nextStatus = String(
         payload.newStatus ||
-          (eventType === EVENT_NAMES.PPE_INCIDENT_RESOLVED ? "RESOLVED" : ""),
-      ).toUpperCase();
+          (eventType === EVENT_NAMES.PPE_INCIDENT_RESOLVED
+            ? INCIDENT_STATUS.RESOLVED
+            : ""),
+      )
+        .trim()
+        .toUpperCase();
+
+      if (!nextStatus || nextStatus === prevStatus) {
+        return { ingested: false, reason: "NO_STATUS_CHANGE" };
+      }
+
+      const confirmedCount =
+        nextStatus === INCIDENT_STATUS.CONFIRMED &&
+        prevStatus !== INCIDENT_STATUS.CONFIRMED
+          ? 1
+          : 0;
+      const falseAlarmCount =
+        nextStatus === INCIDENT_STATUS.DISMISSED &&
+        prevStatus !== INCIDENT_STATUS.DISMISSED
+          ? 1
+          : 0;
+
+      let resolvedCount = 0;
+      if (nextStatus === INCIDENT_STATUS.RESOLVED) {
+        resolvedCount =
+          prevStatus !== INCIDENT_STATUS.RESOLVED &&
+          prevStatus !== INCIDENT_STATUS.CLOSED &&
+          prevStatus !== INCIDENT_STATUS.DISMISSED
+            ? 1
+            : 0;
+      } else if (nextStatus === INCIDENT_STATUS.CLOSED) {
+        // Chỉ cộng 1 lần khi đóng trực tiếp từ trạng thái chưa xử lý (cần biết previousStatus/oldStatus rõ ràng)
+        resolvedCount =
+          prevStatus.length > 0 &&
+          prevStatus !== INCIDENT_STATUS.RESOLVED &&
+          prevStatus !== INCIDENT_STATUS.CLOSED &&
+          prevStatus !== INCIDENT_STATUS.DISMISSED
+            ? 1
+            : 0;
+      }
+
+      if (confirmedCount === 0 && resolvedCount === 0 && falseAlarmCount === 0) {
+        return { ingested: false, reason: "NO_METRIC_DELTA" };
+      }
+
       await this.repository.upsertReportStatistic({
         siteId,
         cameraId,
-        violationType,
-        severity,
+        violationType: rawViolationType,
+        severity: rawSeverity,
         statDate,
         totalCount: 0,
-        confirmedCount: nextStatus === "CONFIRMED" ? 1 : 0,
-        resolvedCount:
-          nextStatus === "RESOLVED" || nextStatus === "CLOSED" ? 1 : 0,
-        falseAlarmCount: nextStatus === "DISMISSED" ? 1 : 0,
+        confirmedCount,
+        resolvedCount,
+        falseAlarmCount,
         increment: true,
       });
+      return { ingested: true };
     }
+
+    return { ingested: false, reason: "UNSUPPORTED_EVENT_TYPE" };
   }
 
   // ── 4. Report Templates ────────────────────────────────────────────────────
@@ -1392,11 +1566,11 @@ export class ReportingService {
 
   private assertCanAccessReportGeneration(
     report: ReportGenerationDto,
-    userId?: string,
+    _userId?: string,
     userRole?: string,
     userSiteIds?: string[],
   ): void {
-    if (userRole === ROLES.ADMIN) {
+    if (userRole === ROLES.ADMIN || userRole === "ADMIN") {
       return;
     }
 
@@ -1410,18 +1584,7 @@ export class ReportingService {
         )
       : [];
 
-    if (permittedSites.length > 0) {
-      if (!permittedSites.includes(report.siteId)) {
-        throw new AppError(
-          "Bạn không có quyền tải xuống báo cáo này",
-          403,
-          ERROR_CODE.FORBIDDEN,
-        );
-      }
-      return;
-    }
-
-    if (userRole !== ROLES.ADMIN && (!userId || report.generatedBy !== userId)) {
+    if (permittedSites.length === 0 || !permittedSites.includes(report.siteId)) {
       throw new AppError(
         "Bạn không có quyền tải xuống báo cáo này",
         403,
@@ -1475,7 +1638,7 @@ export class ReportingService {
       );
     }
 
-    // Site Tenancy BOLA Guard: Cho phép Admin hoặc nhân sự thuộc siteId của báo cáo (fallback tác giả nếu chưa gắn scope)
+    // Site Tenancy BOLA Guard: Chỉ cho phép Admin hoặc nhân sự thuộc siteId của báo cáo (fail-closed khi thiếu scope)
     this.assertCanAccessReportGeneration(report, userId, userRole, userSiteIds);
 
     const { contentType, extension } = this.resolveMimeTypeAndExt(
@@ -1507,7 +1670,7 @@ export class ReportingService {
       );
     }
 
-    // Site Tenancy BOLA Guard: Cho phép Admin hoặc nhân sự thuộc siteId của báo cáo (fallback tác giả nếu chưa gắn scope)
+    // Site Tenancy BOLA Guard: Chỉ cho phép Admin hoặc nhân sự thuộc siteId của báo cáo (fail-closed khi thiếu scope)
     this.assertCanAccessReportGeneration(report, userId, userRole, userSiteIds);
 
     const { contentType, extension } = this.resolveMimeTypeAndExt(

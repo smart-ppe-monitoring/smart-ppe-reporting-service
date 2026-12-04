@@ -226,6 +226,8 @@ describe("Production-Grade Report Generation Engines (PDF & Excel)", () => {
         "019447e1-8894-7000-8000-000000000055",
         "019447e1-9999-7000-8000-000000000003",
         ROLES.SITE_MANAGER,
+        undefined,
+        ["019447e1-8891-7000-8000-000000000002"],
       );
 
       assert.equal(
@@ -262,6 +264,8 @@ describe("Production-Grade Report Generation Engines (PDF & Excel)", () => {
         "019447e1-8894-7000-8000-000000000077",
         "019447e1-9999-7000-8000-000000000003",
         ROLES.SITE_MANAGER,
+        undefined,
+        ["019447e1-8891-7000-8000-000000000002"],
       );
 
       assert.equal(result.contentType, "application/pdf");
