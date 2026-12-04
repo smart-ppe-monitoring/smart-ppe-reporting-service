@@ -2009,6 +2009,149 @@ export class ReportingRepository {
       return serializeAiPerformance(updated);
     };
 
+    const initialAvgFps = Number(dto.fps.toFixed(2));
+    const initialAvgLatency = Number(dto.latencyMs.toFixed(2));
+    const incomingMaxLatency = Math.max(
+      Math.round(dto.latencyMs),
+      dto.p95LatencyMs !== undefined ? Math.round(dto.p95LatencyMs) : 0,
+    );
+    const incomingP95 =
+      dto.p95LatencyMs !== undefined ? Number(dto.p95LatencyMs.toFixed(2)) : null;
+    const incomingE2e =
+      dto.e2eAlertLatencyMs !== undefined
+        ? Number(dto.e2eAlertLatencyMs.toFixed(2))
+        : null;
+    const modelVersionId = dto.modelVersionId ?? null;
+
+    if (
+      Math.abs(initialAvgFps) >= 1e4 ||
+      Math.abs(initialAvgLatency) >= 1e8 ||
+      (incomingP95 !== null && Math.abs(incomingP95) >= 1e8) ||
+      (incomingE2e !== null && Math.abs(incomingE2e) >= 1e8)
+    ) {
+      throw new AppError(
+        "Dữ liệu hiệu năng tính toán không hợp lệ (vượt quá giới hạn)",
+        400,
+        ERROR_CODE.VALIDATION_ERROR,
+      );
+    }
+
+    // Issue #7 #2: Atomic PostgreSQL UPSERT tránh lost-update khi nhiều batch telemetry ghi đồng thời cùng (cameraId, statDate)
+    if (typeof (this.prisma as any).$queryRaw === "function") {
+      try {
+        const rows = await this.prisma.$queryRaw<any[]>`
+          INSERT INTO "ai_performance_statistics" (
+            "camera_id",
+            "model_version_id",
+            "stat_date",
+            "avg_fps",
+            "avg_latency_ms",
+            "max_latency_ms",
+            "p95_latency_ms",
+            "e2e_alert_latency_ms",
+            "total_frames",
+            "updated_at"
+          ) VALUES (
+            ${dto.cameraId}::uuid,
+            ${modelVersionId}::uuid,
+            ${normalizedDate}::date,
+            ${initialAvgFps}::numeric(6,2),
+            ${initialAvgLatency}::numeric(10,2),
+            ${incomingMaxLatency}::integer,
+            ${incomingP95}::numeric(10,2),
+            ${incomingE2e}::numeric(10,2),
+            ${frameCount}::bigint,
+            CURRENT_TIMESTAMP
+          )
+          ON CONFLICT ("camera_id", "stat_date") DO UPDATE SET
+            "avg_fps" = ROUND(
+              (
+                "ai_performance_statistics"."avg_fps"::numeric * "ai_performance_statistics"."total_frames"::numeric +
+                ${dto.fps}::numeric * ${frameCount}::numeric
+              ) / ("ai_performance_statistics"."total_frames" + ${frameCount}::bigint)::numeric,
+              2
+            ),
+            "avg_latency_ms" = ROUND(
+              (
+                "ai_performance_statistics"."avg_latency_ms"::numeric * "ai_performance_statistics"."total_frames"::numeric +
+                ${dto.latencyMs}::numeric * ${frameCount}::numeric
+              ) / ("ai_performance_statistics"."total_frames" + ${frameCount}::bigint)::numeric,
+              2
+            ),
+            "max_latency_ms" = GREATEST("ai_performance_statistics"."max_latency_ms", ${incomingMaxLatency}::integer),
+            "p95_latency_ms" = CASE
+              WHEN ${incomingP95}::numeric IS NULL THEN "ai_performance_statistics"."p95_latency_ms"
+              WHEN "ai_performance_statistics"."p95_latency_ms" IS NULL THEN ROUND(${incomingP95}::numeric, 2)
+              ELSE ROUND(
+                (
+                  "ai_performance_statistics"."p95_latency_ms"::numeric * "ai_performance_statistics"."total_frames"::numeric +
+                  ${incomingP95}::numeric * ${frameCount}::numeric
+                ) / ("ai_performance_statistics"."total_frames" + ${frameCount}::bigint)::numeric,
+                2
+              )
+            END,
+            "e2e_alert_latency_ms" = CASE
+              WHEN ${incomingE2e}::numeric IS NULL THEN "ai_performance_statistics"."e2e_alert_latency_ms"
+              WHEN "ai_performance_statistics"."e2e_alert_latency_ms" IS NULL THEN ROUND(${incomingE2e}::numeric, 2)
+              ELSE ROUND(
+                (
+                  "ai_performance_statistics"."e2e_alert_latency_ms"::numeric * "ai_performance_statistics"."total_frames"::numeric +
+                  ${incomingE2e}::numeric * ${frameCount}::numeric
+                ) / ("ai_performance_statistics"."total_frames" + ${frameCount}::bigint)::numeric,
+                2
+              )
+            END,
+            "total_frames" = "ai_performance_statistics"."total_frames" + ${frameCount}::bigint,
+            "model_version_id" = COALESCE(${modelVersionId}::uuid, "ai_performance_statistics"."model_version_id"),
+            "updated_at" = CURRENT_TIMESTAMP
+          RETURNING
+            "id",
+            "camera_id" AS "cameraId",
+            "model_version_id" AS "modelVersionId",
+            "stat_date" AS "statDate",
+            "avg_fps" AS "avgFps",
+            "avg_latency_ms" AS "avgLatencyMs",
+            "max_latency_ms" AS "maxLatencyMs",
+            "p95_latency_ms" AS "p95LatencyMs",
+            "e2e_alert_latency_ms" AS "e2eAlertLatencyMs",
+            "total_frames" AS "totalFrames",
+            "created_at" AS "createdAt",
+            "updated_at" AS "updatedAt"
+        `;
+        if (Array.isArray(rows) && rows[0]) {
+          return serializeAiPerformance(rows[0]);
+        }
+      } catch (error: any) {
+        if (error instanceof AppError) {
+          throw error;
+        }
+        if (
+          error?.code === "P2003" ||
+          error?.meta?.code === "23503" ||
+          error?.message?.includes("foreign key constraint") ||
+          error?.message?.includes("ai_performance_statistics_model_version_id_fkey")
+        ) {
+          throw new AppError(
+            "AI Model Version not found",
+            404,
+            ERROR_CODE.AI_MODEL_VERSION_NOT_FOUND,
+          );
+        }
+        if (
+          error?.meta?.code === "22003" ||
+          error?.message?.includes("numeric field overflow")
+        ) {
+          throw new AppError(
+            "Dữ liệu hiệu năng tính toán không hợp lệ (vượt quá giới hạn)",
+            400,
+            ERROR_CODE.VALIDATION_ERROR,
+          );
+        }
+        throw error;
+      }
+    }
+
+    // Fallback cho unit test dùng mockPrisma không có $queryRaw
     // Tìm bản ghi hiện tại cho camera trong ngày theo unique compound key
     const existing = await this.prisma.aiPerformanceStatistic.findUnique({
       where: {
@@ -2027,22 +2170,13 @@ export class ReportingRepository {
       const created = await this.prisma.aiPerformanceStatistic.create({
         data: {
           cameraId: dto.cameraId,
-          modelVersionId: dto.modelVersionId ?? null,
+          modelVersionId,
           statDate: normalizedDate,
-          avgFps: Number(dto.fps.toFixed(2)),
-          avgLatencyMs: Number(dto.latencyMs.toFixed(2)),
-          maxLatencyMs: Math.max(
-            Math.round(dto.latencyMs),
-            dto.p95LatencyMs !== undefined ? Math.round(dto.p95LatencyMs) : 0,
-          ),
-          p95LatencyMs:
-            dto.p95LatencyMs !== undefined
-              ? Number(dto.p95LatencyMs.toFixed(2))
-              : null,
-          e2eAlertLatencyMs:
-            dto.e2eAlertLatencyMs !== undefined
-              ? Number(dto.e2eAlertLatencyMs.toFixed(2))
-              : null,
+          avgFps: initialAvgFps,
+          avgLatencyMs: initialAvgLatency,
+          maxLatencyMs: incomingMaxLatency,
+          p95LatencyMs: incomingP95,
+          e2eAlertLatencyMs: incomingE2e,
           totalFrames: frameCount,
         },
       });
@@ -2784,6 +2918,17 @@ export class ReportingRepository {
         );
       }
 
+      if (
+        typeof targetVersion.modelPath !== "string" ||
+        targetVersion.modelPath.trim().length === 0
+      ) {
+        throw new AppError(
+          "Không thể triển khai phiên bản mô hình AI chưa cấu hình đường dẫn trọng số (modelPath)",
+          400,
+          ERROR_CODE.VALIDATION_ERROR,
+        );
+      }
+
       // Đánh dấu các version DEPLOYED khác cùng model là ARCHIVED
       await tx.aiModelVersion.updateMany({
         where: {
@@ -2922,6 +3067,8 @@ export class ReportingRepository {
       const v = await (this.prisma as any).aiModelVersion.findFirst({
         where: {
           status: "DEPLOYED",
+          deployedAt: { not: null },
+          modelPath: { not: null },
           model: { status: AI_MODEL_STATUS.ACTIVE },
         },
         include: {

@@ -144,6 +144,7 @@ describe("Security Patch Verification: SEC-21, SEC-22, SEC-34", () => {
           id: "0192e21b-8321-789a-bcde-000000000002",
           modelId: "0192e21b-8321-789a-bcde-000000000001",
           version: "2.0.0",
+          modelPath: "models/yolo-v2.pt",
         }),
         deployAiModelVersion: async () => {
           deployedCalled = true;
@@ -151,6 +152,7 @@ describe("Security Patch Verification: SEC-21, SEC-22, SEC-34", () => {
             id: "0192e21b-8321-789a-bcde-000000000002",
             modelId: "0192e21b-8321-789a-bcde-000000000001",
             version: "2.0.0",
+            modelPath: "models/yolo-v2.pt",
             status: "DEPLOYED",
             deployedAt: new Date().toISOString(),
           };

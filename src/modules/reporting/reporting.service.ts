@@ -84,6 +84,8 @@ export interface DefaultAiModelDeployNotifierOptions {
   serviceUrl?: string;
   syncEnabled?: boolean;
   timeoutMs?: number;
+  maxRetries?: number;
+  retryDelayMs?: number;
   internalServiceToken?: string;
   gatewayInternalSecret?: string;
   httpClient?: typeof fetchInternalService;
@@ -123,6 +125,8 @@ export class DefaultAiModelDeployNotifier implements AiModelDeployNotifier {
   private readonly serviceUrl: string;
   private readonly syncEnabled: boolean;
   private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly retryDelayMs: number;
   private readonly internalServiceToken: string;
   private readonly gatewayInternalSecret: string;
   private readonly httpClient: typeof fetchInternalService;
@@ -140,6 +144,8 @@ export class DefaultAiModelDeployNotifier implements AiModelDeployNotifier {
     ).replace(/\/+$/, "");
     this.syncEnabled = options.syncEnabled ?? envConfig.aiService.syncEnabled;
     this.timeoutMs = options.timeoutMs ?? envConfig.aiService.syncTimeoutMs;
+    this.maxRetries = options.maxRetries ?? 1;
+    this.retryDelayMs = options.retryDelayMs ?? (options.httpClient ? 0 : 250);
     this.internalServiceToken =
       options.internalServiceToken ?? envConfig.internalService.token;
     this.gatewayInternalSecret =
@@ -237,6 +243,53 @@ export class DefaultAiModelDeployNotifier implements AiModelDeployNotifier {
     }
   }
 
+  private isRetryableSyncFailure(res: {
+    ok?: boolean;
+    status?: number;
+  }): boolean {
+    if (res.ok) return false;
+    const status = res.status;
+    return (
+      typeof status !== "number" ||
+      status === 0 ||
+      status === 408 ||
+      status === 429 ||
+      status >= 500
+    );
+  }
+
+  private async postSyncWithRetry(
+    targetUrl: string,
+    headers: Record<string, string>,
+    eventBody: Record<string, unknown>,
+  ) {
+    let lastRes: any = null;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      lastRes = await this.httpClient(targetUrl, {
+        method: "POST",
+        headers,
+        body: eventBody,
+        timeoutMs: this.timeoutMs,
+      }).catch((err: any) => ({
+        ok: false,
+        status: 500,
+        error: err?.message || "HTTP sync failed",
+      }));
+
+      if (
+        !this.isRetryableSyncFailure(lastRes) ||
+        attempt >= this.maxRetries
+      ) {
+        return lastRes;
+      }
+
+      if (this.retryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
+      }
+    }
+    return lastRes;
+  }
+
   async notifyModelDeployed(
     payload: AiModelDeployEventPayload,
   ): Promise<AiModelDeploySyncResultDto> {
@@ -285,16 +338,7 @@ export class DefaultAiModelDeployNotifier implements AiModelDeployNotifier {
     };
 
     const [httpRes, redisPublished] = await Promise.all([
-      this.httpClient(targetUrl, {
-        method: "POST",
-        headers,
-        body: eventBody,
-        timeoutMs: this.timeoutMs,
-      }).catch((err: any) => ({
-        ok: false,
-        status: 500,
-        error: err?.message || "HTTP sync failed",
-      })),
+      this.postSyncWithRetry(targetUrl, headers, eventBody),
       this.publishRedisDeployEvent(
         payload.eventName,
         JSON.stringify(eventBody),
@@ -667,54 +711,189 @@ export class ReportingService {
 
   // ── 2. AI Performance Statistics & Telemetry ───────────────────────────────
 
+  private extractCameraIdsFromPayload(
+    payload: any,
+    allowedSites?: Set<string>,
+  ): string[] {
+    const rawItems = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.data)
+        ? payload.data
+        : Array.isArray(payload?.cameraIds)
+          ? payload.cameraIds
+          : [];
+    const ids: string[] = [];
+    for (const item of rawItems) {
+      if (typeof item === "string" && item.trim().length > 0) {
+        ids.push(item.trim());
+        continue;
+      }
+      if (item && typeof item === "object") {
+        if (
+          allowedSites &&
+          typeof item.siteId === "string" &&
+          item.siteId.trim().length > 0 &&
+          !allowedSites.has(item.siteId.trim())
+        ) {
+          continue;
+        }
+        if (typeof item.id === "string" && item.id.trim().length > 0) {
+          ids.push(item.id.trim());
+        }
+      }
+    }
+    return Array.from(new Set(ids));
+  }
+
+  private async fetchCameraIdsForSites(
+    siteIds: string[],
+    callOptions?: ReportingCallOptions,
+  ): Promise<string[]> {
+    const uniqueSiteIds = Array.from(
+      new Set(
+        siteIds
+          .map((id) => (typeof id === "string" ? id.trim() : ""))
+          .filter(Boolean),
+      ),
+    );
+    if (uniqueSiteIds.length === 0) {
+      return [];
+    }
+
+    const baseInternalHeaders: Record<string, string> = {};
+    if (callOptions?.requestId) {
+      baseInternalHeaders[GATEWAY_HEADERS.REQUEST_ID] = callOptions.requestId;
+    }
+    if (envConfig.gateway.internalSecret) {
+      baseInternalHeaders[GATEWAY_HEADERS.INTERNAL_SECRET] =
+        envConfig.gateway.internalSecret;
+    }
+
+    const internalToken = envConfig.internalService?.token?.trim() || "";
+    const allowedSites = new Set(uniqueSiteIds);
+    let shouldFallbackToPublicCameras = !internalToken;
+
+    if (internalToken) {
+      try {
+        const queryStr =
+          uniqueSiteIds.length === 1
+            ? `siteId=${encodeURIComponent(uniqueSiteIds[0])}`
+            : `siteIds=${uniqueSiteIds.map((id) => encodeURIComponent(id)).join(",")}`;
+        const m2mUrl = `${envConfig.camera.serviceUrl}/api/v1/cameras/internal/camera-ids?${queryStr}`;
+        const m2mRes = await fetchInternalService<any>(m2mUrl, {
+          headers: {
+            ...baseInternalHeaders,
+            [GATEWAY_HEADERS.INTERNAL_SERVICE_TOKEN]: internalToken,
+          },
+          timeoutMs: 3000,
+        });
+
+        if (m2mRes.ok && m2mRes.data !== undefined) {
+          const extracted = this.extractCameraIdsFromPayload(
+            m2mRes.data,
+            allowedSites,
+          );
+          if (extracted.length > 0) {
+            return extracted;
+          }
+          // Keep historical telemetry lookup when Camera Service returns empty for site(s)
+          const historicalIds = await Promise.all(
+            uniqueSiteIds.map((sid) =>
+              typeof (this.repository as any).findCameraIdsBySiteId === "function"
+                ? (this.repository as any).findCameraIdsBySiteId(sid)
+                : [],
+            ),
+          );
+          return Array.from(new Set(historicalIds.flat()));
+        }
+
+        // Only fall back to public /api/v1/cameras during rolling deploy when internal route does not exist yet
+        if (m2mRes.status === 404) {
+          shouldFallbackToPublicCameras = true;
+        }
+      } catch {
+        // Network error talking to Camera Service: fall back to report_statistics
+      }
+    }
+
+    const allCameraIds = new Set<string>();
+    if (shouldFallbackToPublicCameras) {
+      const publicHeaders: Record<string, string> = { ...baseInternalHeaders };
+      if (callOptions?.authHeader) {
+        publicHeaders["Authorization"] = callOptions.authHeader;
+      }
+      if (internalToken) {
+        publicHeaders[GATEWAY_HEADERS.INTERNAL_SERVICE_TOKEN] = internalToken;
+      }
+
+      const MAX_PUBLIC_CAMERA_PAGES = 50;
+      for (const sid of uniqueSiteIds) {
+        try {
+          let page = 1;
+          let totalPages = 1;
+          let gotCameraFromPublic = false;
+
+          while (page <= totalPages && page <= MAX_PUBLIC_CAMERA_PAGES) {
+            const url = `${envConfig.camera.serviceUrl}/api/v1/cameras?siteId=${encodeURIComponent(sid)}&page=${page}&limit=100`;
+            const res = await fetchInternalService<any>(url, {
+              headers: publicHeaders,
+              timeoutMs: 3000,
+            });
+            if (!res.ok || res.data === undefined) {
+              break;
+            }
+            const pageIds = this.extractCameraIdsFromPayload(res.data);
+            for (const cid of pageIds) {
+              allCameraIds.add(cid);
+              gotCameraFromPublic = true;
+            }
+            const rawTotalPages = Number(
+              res.meta?.totalPages ?? res.data?.meta?.totalPages ?? 1,
+            );
+            totalPages =
+              Number.isFinite(rawTotalPages) && rawTotalPages > 1
+                ? rawTotalPages
+                : 1;
+            if (pageIds.length === 0) {
+              break;
+            }
+            page++;
+          }
+
+          if (!gotCameraFromPublic && typeof (this.repository as any).findCameraIdsBySiteId === "function") {
+            const fallbackIds = await (this.repository as any).findCameraIdsBySiteId(sid);
+            for (const cid of fallbackIds) {
+              allCameraIds.add(cid);
+            }
+          }
+        } catch {
+          if (typeof (this.repository as any).findCameraIdsBySiteId === "function") {
+            const fallbackIds = await (this.repository as any).findCameraIdsBySiteId(sid);
+            for (const cid of fallbackIds) {
+              allCameraIds.add(cid);
+            }
+          }
+        }
+      }
+      return Array.from(allCameraIds);
+    }
+
+    if (typeof (this.repository as any).findCameraIdsBySiteId === "function") {
+      const fallbackLists = await Promise.all(
+        uniqueSiteIds.map((sid) =>
+          (this.repository as any).findCameraIdsBySiteId(sid),
+        ),
+      );
+      return Array.from(new Set(fallbackLists.flat()));
+    }
+    return [];
+  }
+
   private async fetchSiteCameraIds(
     siteId: string,
     callOptions?: ReportingCallOptions,
   ): Promise<string[]> {
-    try {
-      const headers: Record<string, string> = {};
-      if (callOptions?.authHeader) {
-        headers["Authorization"] = callOptions.authHeader;
-      }
-      if (callOptions?.requestId) {
-        headers["x-request-id"] = callOptions.requestId;
-      }
-      if (envConfig.gateway.internalSecret) {
-        headers["x-gateway-secret"] = envConfig.gateway.internalSecret;
-      }
-      if (envConfig.internalService?.token) {
-        headers["x-internal-service-token"] = envConfig.internalService.token;
-      }
-
-      const cameraIds = new Set<string>();
-      const url = `${envConfig.camera.serviceUrl}/api/v1/cameras?siteId=${encodeURIComponent(siteId)}&limit=100`;
-      const res = await fetchInternalService<any>(url, {
-        headers,
-        timeoutMs: 3000,
-      });
-      if (res.ok && res.data) {
-        const items = Array.isArray(res.data?.data)
-          ? res.data.data
-          : Array.isArray(res.data)
-            ? res.data
-            : [];
-        for (const cam of items) {
-          if (typeof cam?.id === "string" && cam.id.trim().length > 0) {
-            cameraIds.add(cam.id.trim());
-          }
-        }
-        if (cameraIds.size > 0) {
-          return Array.from(cameraIds);
-        }
-      }
-    } catch {
-      // Fallback sang dữ liệu camera của site đã lưu trong report_statistics
-    }
-
-    if (typeof (this.repository as any).findCameraIdsBySiteId === "function") {
-      return (this.repository as any).findCameraIdsBySiteId(siteId);
-    }
-    return [];
+    return this.fetchCameraIdsForSites([siteId], callOptions);
   }
 
   async getAiPerformanceMetrics(
@@ -731,10 +910,10 @@ export class ReportingService {
         : null;
 
     if (targetSiteIds) {
-      const siteCameraLists = await Promise.all(
-        targetSiteIds.map((sid) => this.fetchSiteCameraIds(sid, callOptions)),
+      const siteCameraIds = await this.fetchCameraIdsForSites(
+        targetSiteIds,
+        callOptions,
       );
-      const siteCameraIds = Array.from(new Set(siteCameraLists.flat()));
       if (scopedFilter.cameraId && !siteCameraIds.includes(scopedFilter.cameraId)) {
         if (user && user.role !== ROLES.ADMIN && user.role !== "ADMIN") {
           throw new AppError(
@@ -1589,6 +1768,17 @@ export class ReportingService {
         "AI Model Version not found for this model",
         404,
         ERROR_CODE.AI_MODEL_VERSION_NOT_FOUND,
+      );
+    }
+
+    if (
+      typeof version.modelPath !== "string" ||
+      version.modelPath.trim().length === 0
+    ) {
+      throw new AppError(
+        "Không thể triển khai phiên bản mô hình AI chưa cấu hình đường dẫn trọng số (modelPath)",
+        400,
+        ERROR_CODE.VALIDATION_ERROR,
       );
     }
 

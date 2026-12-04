@@ -151,7 +151,7 @@ export const envSchema = z
     // ── AI Inference Service (:8000) ─────────────────────────────────────────
     AI_SERVICE_URL: z.string().default("http://localhost:8000"),
     AI_SERVICE_SYNC_ENABLED: z.string().default("true"),
-    AI_SERVICE_SYNC_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
+    AI_SERVICE_SYNC_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
 
 
 

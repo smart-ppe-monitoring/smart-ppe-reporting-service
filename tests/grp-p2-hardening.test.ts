@@ -190,7 +190,11 @@ describe("GRP-P2-02 Reporting Service Hardening", () => {
         fn({
           $queryRaw: async () => [{ id: "m1", status: AI_MODEL_STATUS.ACTIVE }],
           aiModelVersion: {
-            findFirst: async () => ({ id: "v2", modelId: "m1" }),
+            findFirst: async () => ({
+              id: "v2",
+              modelId: "m1",
+              modelPath: "models/v2.onnx",
+            }),
             updateMany: async (args: any) => {
               updateManyWhere = args.where;
               return { count: 1 };
