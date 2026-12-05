@@ -88,7 +88,7 @@ async function main() {
       framework: "PyTorch",
       inputSize: "640x640",
       status: "DEPLOYED",
-      modelPath: "models/yolo_ppe_v11.pt",
+      modelPath: "models/yolo11s_joint_phase3.pt",
       deployedAt: new Date(),
     },
   });
