@@ -94,6 +94,21 @@ async function main() {
   });
   console.log(`[Seed] ✅ Đã cấu hình mô hình AI mặc định: YOLO_PPE_V11 v1.0.0 (DEPLOYED)`);
 
+  const migratedLegacyPaths = await prisma.aiModelVersion.updateMany({
+    where: {
+      modelId: defaultModel.id,
+      modelPath: "models/yolo_ppe_v11.pt",
+    },
+    data: {
+      modelPath: "models/yolo11s_joint_phase3.pt",
+    },
+  });
+  if (migratedLegacyPaths.count > 0) {
+    console.log(
+      `[Seed] ♻️ Đã tự động nâng ${migratedLegacyPaths.count} phiên bản model cũ từ models/yolo_ppe_v11.pt sang models/yolo11s_joint_phase3.pt`,
+    );
+  }
+
   console.log("[Seed] Hoàn tất quá trình seed dữ liệu!");
 }
 
