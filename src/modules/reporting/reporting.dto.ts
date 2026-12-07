@@ -108,10 +108,10 @@ export interface IncidentAnalyticsSummaryPayload {
   falseAlarms: number;
   meanTimeToResolveHours: number;
   severityBreakdown: {
-    CRITICAL: { count: number; resolved: number; actualMttrMinutes: number };
-    HIGH: { count: number; resolved: number; actualMttrMinutes: number };
-    MEDIUM: { count: number; resolved: number; actualMttrMinutes: number };
-    LOW: { count: number; resolved: number; actualMttrMinutes: number };
+    CRITICAL: { count: number; pending?: number; confirmed?: number; resolved: number; dismissed?: number; actualMttrMinutes: number };
+    HIGH: { count: number; pending?: number; confirmed?: number; resolved: number; dismissed?: number; actualMttrMinutes: number };
+    MEDIUM: { count: number; pending?: number; confirmed?: number; resolved: number; dismissed?: number; actualMttrMinutes: number };
+    LOW: { count: number; pending?: number; confirmed?: number; resolved: number; dismissed?: number; actualMttrMinutes: number };
   };
   byViolationType: Array<{
     violationType: string;
@@ -180,7 +180,10 @@ export interface DashboardKpiFilterDto extends DashboardFilterDto {}
 
 export interface SeverityBreakdownItemDto {
   count: number;
+  pending?: number;
+  confirmed?: number;
   resolved: number;
+  dismissed?: number;
   targetSlaMinutes: number;
   actualMttrMinutes: number;
 }

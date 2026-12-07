@@ -229,7 +229,7 @@ describe("Reporting Realtime Fallback, Pagination, MTTR & Export Fixes", () => {
       assert.deepEqual(trendsPayload.data[1], {
         date: "2026-11-24",
         totalIncidents: 2,
-        trueViolations: 1,
+        trueViolations: 2,
         falseAlarms: 0,
         resolvedCount: 1,
       });
@@ -537,5 +537,44 @@ describe("Reporting Realtime Fallback, Pagination, MTTR & Export Fixes", () => {
     assert.equal(summary.severityBreakdown.CRITICAL.actualMttrMinutes, 30);
     assert.equal(summary.severityBreakdown.HIGH.actualMttrMinutes, 90);
     assert.equal(summary.severityBreakdown.MEDIUM.actualMttrMinutes, 0);
+  });
+
+  it("8. M1-01: reconciles legacy incidentStatistic rollup rows where trueViolations omitted resolvedIncidents", async () => {
+    const mockPrisma = {
+      incidentStatistic: {
+        findMany: async () => [
+          {
+            siteId: "019447e1-8891-7000-8000-000000000002",
+            statDate: new Date("2026-11-24"),
+            totalIncidents: 2,
+            openIncidents: 0,
+            resolvedIncidents: 2,
+            falseAlarms: 0,
+            trueViolations: 0,
+          },
+        ],
+      },
+      reportStatistic: {
+        findMany: async () => [],
+      },
+    };
+
+    const repo = new ReportingRepository(mockPrisma);
+    const filter = {
+      siteId: "019447e1-8891-7000-8000-000000000002",
+      startDate: "2026-11-24",
+      endDate: "2026-11-24",
+    };
+
+    const [summary, trends] = await Promise.all([
+      repo.getIncidentSummary(filter),
+      repo.getIncidentTrends(filter),
+    ]);
+
+    assert.equal(summary.trueViolations, 2);
+    assert.equal(summary.resolvedIncidents, 2);
+    assert.equal(trends.length, 1);
+    assert.equal(trends[0].trueViolations, 2);
+    assert.equal(trends[0].resolvedCount, 2);
   });
 });

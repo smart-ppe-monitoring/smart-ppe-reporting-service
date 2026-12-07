@@ -17,8 +17,8 @@ describe("Issue #6: Partial Rollup + Real-time Merge for Multi-Day Statistics & 
   const userId = "019447e1-9999-7000-8000-000000000003";
 
   function createPartialRollupMockPrisma() {
-    // 2026-11-25: 4 incidents (1 open, 1 resolved, 1 falseAlarm, 1 trueViolation)
-    // 2026-11-26: 2 incidents (0 open, 1 resolved, 0 falseAlarm, 1 trueViolation)
+    // 2026-11-25: 4 incidents (1 open, 1 resolved, 1 falseAlarm, 1 confirmed => 2 trueViolations)
+    // 2026-11-26: 2 incidents (0 open, 1 resolved, 0 falseAlarm, 1 confirmed => 2 trueViolations)
     // 2026-11-27: NOT rolled up yet
     const incidentRows = [
       {
@@ -28,7 +28,7 @@ describe("Issue #6: Partial Rollup + Real-time Merge for Multi-Day Statistics & 
         openIncidents: 1,
         resolvedIncidents: 1,
         falseAlarms: 1,
-        trueViolations: 1,
+        trueViolations: 2,
       },
       {
         siteId: siteA,
@@ -37,7 +37,7 @@ describe("Issue #6: Partial Rollup + Real-time Merge for Multi-Day Statistics & 
         openIncidents: 0,
         resolvedIncidents: 1,
         falseAlarms: 0,
-        trueViolations: 1,
+        trueViolations: 2,
       },
     ];
 
@@ -195,12 +195,12 @@ describe("Issue #6: Partial Rollup + Real-time Merge for Multi-Day Statistics & 
       assert.equal(summary.totalIncidents, 9);
       assert.equal(summary.openIncidents, 1);
       assert.equal(summary.resolvedIncidents, 3);
-      assert.equal(summary.trueViolations, 3);
+      assert.equal(summary.trueViolations, 6);
       assert.equal(summary.falseAlarms, 2);
-      // 2 / (3 + 2) * 100 = 40%
-      assert.equal(summary.falseAlarmRate, 40);
-      // 100 - (3 / 9) * 100 = 66.67%
-      assert.equal(summary.complianceRate, 66.67);
+      // 2 / (6 + 2) * 100 = 25%
+      assert.equal(summary.falseAlarmRate, 25);
+      // 100 - (6 / 9) * 100 = 33.33%
+      assert.equal(summary.complianceRate, 33.33);
       // Resolved MTTR: (30 + 60 + 30) / 3 = 40 mins = 0.67 hours
       assert.equal(summary.meanTimeToResolveHours, 0.67);
 
@@ -219,21 +219,21 @@ describe("Issue #6: Partial Rollup + Real-time Merge for Multi-Day Statistics & 
         {
           date: "2026-11-25",
           totalIncidents: 4,
-          trueViolations: 1,
+          trueViolations: 2,
           falseAlarms: 1,
           resolvedCount: 1,
         },
         {
           date: "2026-11-26",
           totalIncidents: 2,
-          trueViolations: 1,
+          trueViolations: 2,
           falseAlarms: 0,
           resolvedCount: 1,
         },
         {
           date: "2026-11-27",
           totalIncidents: 3,
-          trueViolations: 1,
+          trueViolations: 2,
           falseAlarms: 1,
           resolvedCount: 1,
         },
@@ -244,7 +244,7 @@ describe("Issue #6: Partial Rollup + Real-time Merge for Multi-Day Statistics & 
         {
           date: "2026-W48",
           totalIncidents: 9,
-          trueViolations: 3,
+          trueViolations: 6,
           falseAlarms: 2,
           resolvedCount: 3,
         },
@@ -255,7 +255,7 @@ describe("Issue #6: Partial Rollup + Real-time Merge for Multi-Day Statistics & 
         {
           date: "2026-11",
           totalIncidents: 9,
-          trueViolations: 3,
+          trueViolations: 6,
           falseAlarms: 2,
           resolvedCount: 3,
         },

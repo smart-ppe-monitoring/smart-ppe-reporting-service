@@ -41,16 +41,16 @@ export function isDateRangeWithinDays(
 
 export const dashboardKpiFilterSchema = z
   .object({
-    siteId: z.string().uuid("Invalid siteId UUID format").optional(),
+    siteId: z.string().uuid("siteId phải đúng định dạng UUID").optional(),
     startDate: z
       .string()
-      .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
+      .regex(dateRegex, "startDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "startDate phải là ngày hợp lệ trên lịch")
       .optional(),
     endDate: z
       .string()
-      .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
+      .regex(dateRegex, "endDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "endDate phải là ngày hợp lệ trên lịch")
       .optional(),
   })
   .refine(
@@ -61,7 +61,7 @@ export const dashboardKpiFilterSchema = z
       return true;
     },
     {
-      message: "endDate must be equal to or greater than startDate",
+      message: "endDate phải lớn hơn hoặc bằng startDate",
       path: ["endDate"],
     },
   )
@@ -75,21 +75,21 @@ export const dashboardKpiFilterSchema = z
 
 export const hourlyRiskFilterSchema = z
   .object({
-    siteId: z.string().uuid("Invalid siteId UUID format").optional(),
+    siteId: z.string().uuid("siteId phải đúng định dạng UUID").optional(),
     date: z
       .string()
-      .regex(dateRegex, "date must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "date must be a valid calendar date")
+      .regex(dateRegex, "date phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "date phải là ngày hợp lệ trên lịch")
       .optional(),
     startDate: z
       .string()
-      .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
+      .regex(dateRegex, "startDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "startDate phải là ngày hợp lệ trên lịch")
       .optional(),
     endDate: z
       .string()
-      .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
+      .regex(dateRegex, "endDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "endDate phải là ngày hợp lệ trên lịch")
       .optional(),
   })
   .refine(
@@ -100,7 +100,7 @@ export const hourlyRiskFilterSchema = z
       return true;
     },
     {
-      message: "endDate must be equal to or greater than startDate",
+      message: "endDate phải lớn hơn hoặc bằng startDate",
       path: ["endDate"],
     },
   )
@@ -114,16 +114,16 @@ export const hourlyRiskFilterSchema = z
 
 export const dashboardFilterSchema = z
   .object({
-    siteId: z.string().uuid("Invalid siteId UUID format").optional(),
+    siteId: z.string().uuid("siteId phải đúng định dạng UUID").optional(),
     startDate: z
       .string()
-      .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
+      .regex(dateRegex, "startDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "startDate phải là ngày hợp lệ trên lịch")
       .optional(),
     endDate: z
       .string()
-      .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
+      .regex(dateRegex, "endDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "endDate phải là ngày hợp lệ trên lịch")
       .optional(),
   })
   .refine(
@@ -134,7 +134,7 @@ export const dashboardFilterSchema = z
       return true;
     },
     {
-      message: "endDate must be equal to or greater than startDate",
+      message: "endDate phải lớn hơn hoặc bằng startDate",
       path: ["endDate"],
     },
   )
@@ -148,16 +148,16 @@ export const dashboardFilterSchema = z
 
 export const trendsFilterSchema = z
   .object({
-    siteId: z.string().uuid("Invalid siteId UUID format").optional(),
+    siteId: z.string().uuid("siteId phải đúng định dạng UUID").optional(),
     startDate: z
       .string()
-      .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
+      .regex(dateRegex, "startDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "startDate phải là ngày hợp lệ trên lịch")
       .optional(),
     endDate: z
       .string()
-      .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
+      .regex(dateRegex, "endDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "endDate phải là ngày hợp lệ trên lịch")
       .optional(),
     groupBy: z
       .enum([
@@ -175,7 +175,7 @@ export const trendsFilterSchema = z
       return true;
     },
     {
-      message: "endDate must be equal to or greater than startDate",
+      message: "endDate phải lớn hơn hoặc bằng startDate",
       path: ["endDate"],
     },
   )
@@ -189,16 +189,16 @@ export const trendsFilterSchema = z
 
 export const cameraStatsFilterSchema = z
   .object({
-    siteId: z.string().uuid("Invalid siteId UUID format").optional(),
+    siteId: z.string().uuid("siteId phải đúng định dạng UUID").optional(),
     startDate: z
       .string()
-      .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
+      .regex(dateRegex, "startDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "startDate phải là ngày hợp lệ trên lịch")
       .optional(),
     endDate: z
       .string()
-      .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
+      .regex(dateRegex, "endDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "endDate phải là ngày hợp lệ trên lịch")
       .optional(),
     limit: z.coerce.number().int().min(1).max(50).default(10),
   })
@@ -210,7 +210,7 @@ export const cameraStatsFilterSchema = z
       return true;
     },
     {
-      message: "endDate must be equal to or greater than startDate",
+      message: "endDate phải lớn hơn hoặc bằng startDate",
       path: ["endDate"],
     },
   )
@@ -224,17 +224,17 @@ export const cameraStatsFilterSchema = z
 
 export const aiPerformanceFilterSchema = z
   .object({
-    siteId: z.string().uuid("Invalid siteId UUID format").optional(),
-    cameraId: z.string().uuid("Invalid cameraId UUID format").optional(),
+    siteId: z.string().uuid("siteId phải đúng định dạng UUID").optional(),
+    cameraId: z.string().uuid("cameraId phải đúng định dạng UUID").optional(),
     startDate: z
       .string()
-      .regex(dateRegex, "startDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "startDate must be a valid calendar date")
+      .regex(dateRegex, "startDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "startDate phải là ngày hợp lệ trên lịch")
       .optional(),
     endDate: z
       .string()
-      .regex(dateRegex, "endDate must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "endDate must be a valid calendar date")
+      .regex(dateRegex, "endDate phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "endDate phải là ngày hợp lệ trên lịch")
       .optional(),
   })
   .refine(
@@ -245,7 +245,7 @@ export const aiPerformanceFilterSchema = z
       return true;
     },
     {
-      message: "endDate must be equal to or greater than startDate",
+      message: "endDate phải lớn hơn hoặc bằng startDate",
       path: ["endDate"],
     },
   )
@@ -258,70 +258,70 @@ export const aiPerformanceFilterSchema = z
   );
 
 export const recordAiPerformanceSchema = z.object({
-  cameraId: z.string().uuid("Invalid cameraId UUID format"),
-  modelVersionId: z.string().uuid("Invalid modelVersionId UUID format").optional(),
+  cameraId: z.string().uuid("cameraId phải đúng định dạng UUID"),
+  modelVersionId: z.string().uuid("modelVersionId phải đúng định dạng UUID").optional(),
   statDate: z
     .string()
-    .regex(dateRegex, "statDate must be in YYYY-MM-DD format").refine(
+    .regex(dateRegex, "statDate phải theo định dạng YYYY-MM-DD").refine(
     isValidCalendarDate,
-    "statDate must be a valid calendar date",
+    "statDate phải là ngày hợp lệ trên lịch",
   )
     .optional(),
   fps: z.coerce
     .number()
-    .positive("FPS must be positive")
-    .max(AI_TELEMETRY_LIMITS.MAX_FPS, "FPS cannot exceed 240"),
+    .positive("FPS phải là số dương")
+    .max(AI_TELEMETRY_LIMITS.MAX_FPS, "FPS không được vượt quá 240"),
   latencyMs: z.coerce
     .number()
-    .positive("Latency must be positive")
-    .max(AI_TELEMETRY_LIMITS.MAX_LATENCY_MS, "Latency cannot exceed 10,000ms"),
+    .positive("Độ trễ (latencyMs) phải là số dương")
+    .max(AI_TELEMETRY_LIMITS.MAX_LATENCY_MS, "Độ trễ không được vượt quá 10.000ms"),
   p95LatencyMs: z.coerce
     .number()
-    .finite("p95LatencyMs must be a finite number")
-    .min(0, "p95LatencyMs must be non-negative")
+    .finite("p95LatencyMs phải là số hữu hạn")
+    .min(0, "p95LatencyMs không được âm")
     .max(
       AI_TELEMETRY_LIMITS.MAX_P95_LATENCY_MS,
-      "p95LatencyMs cannot exceed 60,000ms",
+      "p95LatencyMs không được vượt quá 60.000ms",
     )
     .optional(),
   e2eAlertLatencyMs: z.coerce
     .number()
-    .finite("e2eAlertLatencyMs must be a finite number")
-    .min(0, "e2eAlertLatencyMs must be non-negative")
+    .finite("e2eAlertLatencyMs phải là số hữu hạn")
+    .min(0, "e2eAlertLatencyMs không được âm")
     .max(
       AI_TELEMETRY_LIMITS.MAX_E2E_ALERT_LATENCY_MS,
-      "e2eAlertLatencyMs cannot exceed 60,000ms",
+      "e2eAlertLatencyMs không được vượt quá 60.000ms",
     )
     .optional(),
   frameCount: z.coerce
     .number()
     .int()
-    .positive("frameCount must be positive integer")
+    .positive("frameCount phải là số nguyên dương")
     .max(
       AI_TELEMETRY_LIMITS.MAX_FRAME_COUNT,
-      "frameCount cannot exceed 1,000,000 per report",
+      "frameCount không được vượt quá 1.000.000 mỗi lần gửi",
     )
     .default(1),
 });
 
 export const aggregateDailySchema = z.object({
-  siteId: z.string().uuid("Invalid siteId UUID format"),
-  statDate: z.string().regex(dateRegex, "statDate must be in YYYY-MM-DD format").refine(
+  siteId: z.string().uuid("siteId phải đúng định dạng UUID"),
+  statDate: z.string().regex(dateRegex, "statDate phải theo định dạng YYYY-MM-DD").refine(
     isValidCalendarDate,
-    "statDate must be a valid calendar date",
+    "statDate phải là ngày hợp lệ trên lịch",
   ),
 });
 
 // ── 2. Report Templates & Generations Schemas ─────────────────────────────────
 
 export const createReportTemplateSchema = z.object({
-  name: z.string().trim().min(2, "Name must be at least 2 chars").max(150),
+  name: z.string().trim().min(2, "Tên mẫu báo cáo phải có ít nhất 2 ký tự").max(150),
   code: z
     .string()
     .trim()
-    .min(2, "Code must be at least 2 chars")
+    .min(2, "Mã mẫu báo cáo phải có ít nhất 2 ký tự")
     .max(50)
-    .regex(codeRegex, "Code must contain alphanumeric, dot, dash, or underscore"),
+    .regex(codeRegex, "Mã mẫu chỉ được chứa chữ cái, chữ số, dấu chấm, gạch ngang hoặc gạch dưới"),
   description: z.string().trim().max(500).optional(),
   filePath: z.string().trim().optional(),
   fileName: z.string().trim().max(255).optional(),
@@ -335,14 +335,14 @@ export const createReportTemplateSchema = z.object({
     .default(REPORT_FILE_TYPE.PDF),
   version: z
     .string()
-    .regex(semverRegex, "Version must follow SemVer (e.g. 1.0.0)")
+    .regex(semverRegex, "Phiên bản phải theo chuẩn SemVer (ví dụ: 1.0.0)")
     .default("1.0.0"),
 });
 
 export const generateReportSchema = z
   .object({
-    templateId: z.string().uuid("Invalid templateId UUID format"),
-    siteId: z.string().uuid("Invalid siteId UUID format"),
+    templateId: z.string().uuid("templateId phải đúng định dạng UUID"),
+    siteId: z.string().uuid("siteId phải đúng định dạng UUID"),
     reportType: z.enum([
       REPORT_TYPE.DAILY,
       REPORT_TYPE.WEEKLY,
@@ -352,15 +352,15 @@ export const generateReportSchema = z
     ]),
     periodStart: z
       .string()
-      .regex(dateRegex, "periodStart must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "periodStart must be a valid calendar date"),
+      .regex(dateRegex, "periodStart phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "periodStart phải là ngày hợp lệ trên lịch"),
     periodEnd: z
       .string()
-      .regex(dateRegex, "periodEnd must be in YYYY-MM-DD format")
-      .refine(isValidCalendarDate, "periodEnd must be a valid calendar date"),
+      .regex(dateRegex, "periodEnd phải theo định dạng YYYY-MM-DD")
+      .refine(isValidCalendarDate, "periodEnd phải là ngày hợp lệ trên lịch"),
   })
   .refine((data) => data.periodStart <= data.periodEnd, {
-    message: "periodEnd must be equal to or greater than periodStart",
+    message: "periodEnd phải lớn hơn hoặc bằng periodStart",
     path: ["periodEnd"],
   })
   .refine(
@@ -397,13 +397,13 @@ export const reportHistoryQuerySchema = z.object({
 // ── 3. AI Models & Governance Schemas ─────────────────────────────────────────
 
 export const createAiModelSchema = z.object({
-  name: z.string().trim().min(2, "Name must be at least 2 chars").max(150),
+  name: z.string().trim().min(2, "Tên mô hình phải có ít nhất 2 ký tự").max(150),
   code: z
     .string()
     .trim()
-    .min(2, "Code must be at least 2 chars")
+    .min(2, "Mã mô hình phải có ít nhất 2 ký tự")
     .max(50)
-    .regex(codeRegex, "Code must contain alphanumeric, dot, dash, or underscore"),
+    .regex(codeRegex, "Mã mô hình chỉ được chứa chữ cái, chữ số, dấu chấm, gạch ngang hoặc gạch dưới"),
   modelType: z
     .enum([
       AI_MODEL_TYPE.OBJECT_DETECTION,
@@ -420,27 +420,27 @@ export const modelPathRegex =
 export const createAiModelVersionSchema = z.object({
   version: z
     .string()
-    .regex(semverRegex, "Version must follow SemVer (e.g. 1.0.0)"),
+    .regex(semverRegex, "Phiên bản phải theo chuẩn SemVer (ví dụ: 1.0.0)"),
   modelPath: z
     .string()
     .trim()
     .max(500)
     .regex(
       modelPathRegex,
-      "modelPath must be a trusted storage URI (e.g. s3://ppe-models/... or models/...) ending in .pt, .onnx, .engine, .tflite, or .bin",
+      "modelPath phải là đường dẫn lưu trữ hợp lệ (ví dụ: s3://ppe-models/... hoặc models/...) và kết thúc bằng .pt, .onnx, .engine, .tflite hoặc .bin",
     )
     .optional(),
   framework: z.string().trim().max(50).default("PyTorch"),
   inputSize: z
     .string()
     .trim()
-    .regex(/^\d+x\d+$/i, "Input size must be in WxH format (e.g. 640x640)")
+    .regex(/^\d+x\d+$/i, "Kích thước đầu vào phải theo định dạng WxH (ví dụ: 640x640)")
     .default("640x640"),
   metrics: z.record(z.unknown()).optional(),
 });
 
 export const activeModelVersionQuerySchema = z.object({
-  modelId: z.string().uuid("Invalid modelId UUID format").optional(),
+  modelId: z.string().uuid("modelId phải đúng định dạng UUID").optional(),
   modelType: z
     .enum([
       AI_MODEL_TYPE.OBJECT_DETECTION,
@@ -461,20 +461,20 @@ export const reportContentQuerySchema = z.object({
 });
 
 export const uuidParamSchema = z.object({
-  id: z.string().uuid("Invalid UUID parameter"),
+  id: z.string().uuid("Tham số id phải đúng định dạng UUID"),
 });
 
 export const modelVersionParamSchema = z.object({
-  id: z.string().uuid("Invalid model ID parameter"),
-  versionId: z.string().uuid("Invalid version ID parameter"),
+  id: z.string().uuid("Tham số id mô hình phải đúng định dạng UUID"),
+  versionId: z.string().uuid("Tham số versionId phải đúng định dạng UUID"),
 });
 
 export const versionIdParamSchema = z.object({
-  versionId: z.string().uuid("Invalid version ID parameter"),
+  versionId: z.string().uuid("Tham số versionId phải đúng định dạng UUID"),
 });
 
 export const ingestStatisticEventSchema = z.object({
-  eventType: z.string().trim().min(1, "eventType is required").max(100),
+  eventType: z.string().trim().min(1, "eventType là bắt buộc").max(100),
   payload: z.record(z.unknown()),
 });
 

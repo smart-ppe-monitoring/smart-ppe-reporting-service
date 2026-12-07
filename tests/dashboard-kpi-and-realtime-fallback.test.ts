@@ -24,12 +24,63 @@ describe("Dashboard KPI & Real-time Fallback Suite", () => {
       assert.equal(summary.totalIncidents, 6);
       assert.equal(summary.openIncidents, 2); // 2 PENDING_REVIEW
       assert.equal(summary.resolvedIncidents, 1); // 1 RESOLVED
-      assert.equal(summary.trueViolations, 2); // 2 CONFIRMED
+      assert.equal(summary.trueViolations, 3); // 2 CONFIRMED + 1 RESOLVED
       assert.equal(summary.falseAlarms, 1); // 1 DISMISSED
-      // trueViolations = 2, totalIncidents = 6 => 100 - (2/6)*100 = 66.67%
-      assert.equal(summary.complianceRate, 66.67);
-      // falseAlarms = 1, reviewed = 3 => (1/3)*100 = 33.33%
-      assert.equal(summary.falseAlarmRate, 33.33);
+      // trueViolations = 3, totalIncidents = 6 => 100 - (3/6)*100 = 50%
+      assert.equal(summary.complianceRate, 50);
+      // falseAlarms = 1, reviewed = 4 => (1/4)*100 = 25%
+      assert.equal(summary.falseAlarmRate, 25);
+    });
+
+    it("M1-01 & M1-18: separates CLOSED with resolvedAt vs without resolvedAt across summary & trends and exposes severity status breakdown", () => {
+      const repo = new ReportingRepository();
+      const mockIncidents = [
+        {
+          id: "c1",
+          status: "PENDING_REVIEW",
+          violationType: "NO_HELMET",
+          severity: "CRITICAL",
+          detectedAt: "2026-12-05T02:00:00.000Z",
+        },
+        {
+          id: "c2",
+          status: "CLOSED",
+          violationType: "NO_HELMET",
+          severity: "HIGH",
+          detectedAt: "2026-12-05T03:00:00.000Z",
+          resolvedAt: "2026-12-05T03:30:00.000Z",
+        },
+        {
+          id: "c3",
+          status: "CLOSED",
+          violationType: "NO_VEST",
+          severity: "HIGH",
+          detectedAt: "2026-12-05T04:00:00.000Z",
+          resolvedAt: null,
+        },
+      ];
+
+      const summary = repo.computeSummaryFromIncidentList(mockIncidents, {});
+      assert.equal(summary.totalIncidents, 3);
+      assert.equal(summary.openIncidents, 1);
+      assert.equal(summary.resolvedIncidents, 1);
+      assert.equal(summary.trueViolations, 1);
+      assert.equal(summary.falseAlarms, 1);
+      assert.equal(summary.falseAlarmRate, 50);
+      assert.equal(summary.severityBreakdown.HIGH.count, 2);
+      assert.equal(summary.severityBreakdown.HIGH.resolved, 1);
+      assert.equal(summary.severityBreakdown.HIGH.dismissed, 1);
+
+      const trends = repo.computeTrendsFromIncidentList(mockIncidents, "DAY");
+      assert.deepEqual(trends, [
+        {
+          date: "2026-12-05",
+          totalIncidents: 3,
+          trueViolations: 1,
+          falseAlarms: 1,
+          resolvedCount: 1,
+        },
+      ]);
     });
 
     it("should compute violation breakdown from realtime incident list for Donut chart", () => {

@@ -63,6 +63,36 @@ export interface ReportingCallOptions {
   getRealtimeIncidents?: () => Promise<any[] | null>;
 }
 
+/**
+ * Phân loại kết quả thực tế của một sự cố (tách CLOSED sau RESOLVED vs CLOSED sau DISMISSED).
+ */
+function classifyIncidentOutcome(
+  inc: any,
+): "pending" | "confirmed" | "resolved" | "dismissed" | "other" {
+  const status = String(inc?.status || "").toUpperCase();
+  if (status === "PENDING_REVIEW") return "pending";
+  if (status === "CONFIRMED") return "confirmed";
+  if (status === "RESOLVED") return "resolved";
+  if (status === "DISMISSED") return "dismissed";
+  if (status === "CLOSED") {
+    if (Array.isArray(inc?.statusHistory) && inc.statusHistory.length > 0) {
+      const closing = [...inc.statusHistory]
+        .filter((r: any) => String(r?.newStatus || "").toUpperCase() === "CLOSED")
+        .sort(
+          (a: any, b: any) =>
+            Date.parse(String(b?.changedAt || 0)) - Date.parse(String(a?.changedAt || 0)),
+        )[0];
+      if (closing) {
+        const prev = String(closing.oldStatus || "").toUpperCase();
+        if (prev === "RESOLVED") return "resolved";
+        if (prev === "DISMISSED") return "dismissed";
+      }
+    }
+    return inc?.resolvedAt ? "resolved" : "dismissed";
+  }
+  return "other";
+}
+
 const MAX_REALTIME_PAGES = 100;
 const MAX_ENUMERATED_DAYS = 366;
 
@@ -551,8 +581,8 @@ export class ReportingRepository {
     };
 
     for (const inc of incidents) {
-      const status = String(inc.status || "").toUpperCase();
-      if (status !== "RESOLVED" && status !== "CLOSED") continue;
+      const outcome = classifyIncidentOutcome(inc);
+      if (outcome !== "resolved") continue;
 
       const sev = String(inc.severity || "NORMAL").toUpperCase();
       let sevKey: keyof SeverityBreakdownMapDto = "LOW";
@@ -616,22 +646,55 @@ export class ReportingRepository {
     let falseAlarms = 0;
 
     const severityBreakdown: SeverityBreakdownMapDto = {
-      CRITICAL: { count: 0, resolved: 0, targetSlaMinutes: 15, actualMttrMinutes: 0 },
-      HIGH: { count: 0, resolved: 0, targetSlaMinutes: 30, actualMttrMinutes: 0 },
-      MEDIUM: { count: 0, resolved: 0, targetSlaMinutes: 60, actualMttrMinutes: 0 },
-      LOW: { count: 0, resolved: 0, targetSlaMinutes: 120, actualMttrMinutes: 0 },
+      CRITICAL: {
+        count: 0,
+        pending: 0,
+        confirmed: 0,
+        resolved: 0,
+        dismissed: 0,
+        targetSlaMinutes: 15,
+        actualMttrMinutes: 0,
+      },
+      HIGH: {
+        count: 0,
+        pending: 0,
+        confirmed: 0,
+        resolved: 0,
+        dismissed: 0,
+        targetSlaMinutes: 30,
+        actualMttrMinutes: 0,
+      },
+      MEDIUM: {
+        count: 0,
+        pending: 0,
+        confirmed: 0,
+        resolved: 0,
+        dismissed: 0,
+        targetSlaMinutes: 60,
+        actualMttrMinutes: 0,
+      },
+      LOW: {
+        count: 0,
+        pending: 0,
+        confirmed: 0,
+        resolved: 0,
+        dismissed: 0,
+        targetSlaMinutes: 120,
+        actualMttrMinutes: 0,
+      },
     };
 
     for (const inc of incidents) {
-      const status = String(inc.status || "").toUpperCase();
-      if (status === "PENDING_REVIEW") {
+      const outcome = classifyIncidentOutcome(inc);
+      if (outcome === "pending") {
         openIncidents++;
-      } else if (status === "CONFIRMED") {
+      } else if (outcome === "confirmed") {
         trueViolations++;
-      } else if (status === "DISMISSED") {
+      } else if (outcome === "dismissed") {
         falseAlarms++;
-      } else if (status === "RESOLVED" || status === "CLOSED") {
+      } else if (outcome === "resolved") {
         resolvedIncidents++;
+        trueViolations++;
       }
 
       const sev = String(inc.severity || "NORMAL").toUpperCase();
@@ -643,8 +706,14 @@ export class ReportingRepository {
 
       severityBreakdown[sevKey].count++;
 
-      if (status === "RESOLVED" || status === "CLOSED") {
+      if (outcome === "pending") {
+        severityBreakdown[sevKey].pending = (severityBreakdown[sevKey].pending ?? 0) + 1;
+      } else if (outcome === "confirmed") {
+        severityBreakdown[sevKey].confirmed = (severityBreakdown[sevKey].confirmed ?? 0) + 1;
+      } else if (outcome === "resolved") {
         severityBreakdown[sevKey].resolved++;
+      } else if (outcome === "dismissed") {
+        severityBreakdown[sevKey].dismissed = (severityBreakdown[sevKey].dismissed ?? 0) + 1;
       }
     }
 
@@ -713,14 +782,15 @@ export class ReportingRepository {
         resolvedCount: 0,
       };
 
-      const status = String(inc.status || "").toUpperCase();
+      const outcome = classifyIncidentOutcome(inc);
       existing.totalIncidents++;
-      if (status === "CONFIRMED") {
+      if (outcome === "confirmed") {
         existing.trueViolations++;
-      } else if (status === "DISMISSED") {
+      } else if (outcome === "dismissed") {
         existing.falseAlarms++;
-      } else if (status === "RESOLVED" || status === "CLOSED") {
+      } else if (outcome === "resolved") {
         existing.resolvedCount++;
+        existing.trueViolations++;
       }
 
       groups.set(key, existing);
@@ -758,12 +828,12 @@ export class ReportingRepository {
       };
 
       item.totalViolations++;
-      const status = String(inc.status || "").toUpperCase();
-      if (status === "CONFIRMED") {
+      const outcome = classifyIncidentOutcome(inc);
+      if (outcome === "confirmed") {
         item.confirmedCount++;
-      } else if (status === "DISMISSED") {
+      } else if (outcome === "dismissed") {
         item.falseAlarmCount++;
-      } else if (status === "RESOLVED" || status === "CLOSED") {
+      } else if (outcome === "resolved") {
         item.resolvedCount++;
       }
 
@@ -870,7 +940,14 @@ export class ReportingRepository {
       openIncidents += r.openIncidents;
       resolvedIncidents += r.resolvedIncidents;
       falseAlarms += r.falseAlarms;
-      trueViolations += r.trueViolations;
+      const maxNonFalse = Math.max(
+        0,
+        r.totalIncidents - r.openIncidents - r.falseAlarms,
+      );
+      trueViolations += Math.max(
+        r.trueViolations,
+        Math.min(r.resolvedIncidents, maxNonFalse),
+      );
     }
 
     // Real-time Fallback nếu bảng incident_statistics chưa có dữ liệu tổng hợp
@@ -911,25 +988,37 @@ export class ReportingRepository {
             severityBreakdown: {
               CRITICAL: {
                 count: sev.CRITICAL?.count ?? 0,
+                ...(typeof sev.CRITICAL?.pending === "number" ? { pending: sev.CRITICAL.pending } : {}),
+                ...(typeof sev.CRITICAL?.confirmed === "number" ? { confirmed: sev.CRITICAL.confirmed } : {}),
                 resolved: sev.CRITICAL?.resolved ?? 0,
+                ...(typeof sev.CRITICAL?.dismissed === "number" ? { dismissed: sev.CRITICAL.dismissed } : {}),
                 targetSlaMinutes: 15,
                 actualMttrMinutes: sev.CRITICAL?.actualMttrMinutes ?? 0,
               },
               HIGH: {
                 count: sev.HIGH?.count ?? 0,
+                ...(typeof sev.HIGH?.pending === "number" ? { pending: sev.HIGH.pending } : {}),
+                ...(typeof sev.HIGH?.confirmed === "number" ? { confirmed: sev.HIGH.confirmed } : {}),
                 resolved: sev.HIGH?.resolved ?? 0,
+                ...(typeof sev.HIGH?.dismissed === "number" ? { dismissed: sev.HIGH.dismissed } : {}),
                 targetSlaMinutes: 30,
                 actualMttrMinutes: sev.HIGH?.actualMttrMinutes ?? 0,
               },
               MEDIUM: {
                 count: sev.MEDIUM?.count ?? 0,
+                ...(typeof sev.MEDIUM?.pending === "number" ? { pending: sev.MEDIUM.pending } : {}),
+                ...(typeof sev.MEDIUM?.confirmed === "number" ? { confirmed: sev.MEDIUM.confirmed } : {}),
                 resolved: sev.MEDIUM?.resolved ?? 0,
+                ...(typeof sev.MEDIUM?.dismissed === "number" ? { dismissed: sev.MEDIUM.dismissed } : {}),
                 targetSlaMinutes: 60,
                 actualMttrMinutes: sev.MEDIUM?.actualMttrMinutes ?? 0,
               },
               LOW: {
                 count: sev.LOW?.count ?? 0,
+                ...(typeof sev.LOW?.pending === "number" ? { pending: sev.LOW.pending } : {}),
+                ...(typeof sev.LOW?.confirmed === "number" ? { confirmed: sev.LOW.confirmed } : {}),
                 resolved: sev.LOW?.resolved ?? 0,
+                ...(typeof sev.LOW?.dismissed === "number" ? { dismissed: sev.LOW.dismissed } : {}),
                 targetSlaMinutes: 120,
                 actualMttrMinutes: sev.LOW?.actualMttrMinutes ?? 0,
               },
@@ -986,15 +1075,16 @@ export class ReportingRepository {
       );
       for (const inc of unrolledIncidents) {
         totalIncidents++;
-        const status = String(inc.status || "").toUpperCase();
-        if (status === "PENDING_REVIEW") {
+        const outcome = classifyIncidentOutcome(inc);
+        if (outcome === "pending") {
           openIncidents++;
-        } else if (status === "CONFIRMED") {
+        } else if (outcome === "confirmed") {
           trueViolations++;
-        } else if (status === "DISMISSED") {
+        } else if (outcome === "dismissed") {
           falseAlarms++;
-        } else if (status === "RESOLVED" || status === "CLOSED") {
+        } else if (outcome === "resolved") {
           resolvedIncidents++;
+          trueViolations++;
         }
       }
     }
@@ -1030,25 +1120,77 @@ export class ReportingRepository {
     }
 
     const severityBreakdown: SeverityBreakdownMapDto = {
-      CRITICAL: { count: 0, resolved: 0, targetSlaMinutes: 15, actualMttrMinutes: 0 },
-      HIGH: { count: 0, resolved: 0, targetSlaMinutes: 30, actualMttrMinutes: 0 },
-      MEDIUM: { count: 0, resolved: 0, targetSlaMinutes: 60, actualMttrMinutes: 0 },
-      LOW: { count: 0, resolved: 0, targetSlaMinutes: 120, actualMttrMinutes: 0 },
+      CRITICAL: {
+        count: 0,
+        pending: 0,
+        confirmed: 0,
+        resolved: 0,
+        dismissed: 0,
+        targetSlaMinutes: 15,
+        actualMttrMinutes: 0,
+      },
+      HIGH: {
+        count: 0,
+        pending: 0,
+        confirmed: 0,
+        resolved: 0,
+        dismissed: 0,
+        targetSlaMinutes: 30,
+        actualMttrMinutes: 0,
+      },
+      MEDIUM: {
+        count: 0,
+        pending: 0,
+        confirmed: 0,
+        resolved: 0,
+        dismissed: 0,
+        targetSlaMinutes: 60,
+        actualMttrMinutes: 0,
+      },
+      LOW: {
+        count: 0,
+        pending: 0,
+        confirmed: 0,
+        resolved: 0,
+        dismissed: 0,
+        targetSlaMinutes: 120,
+        actualMttrMinutes: 0,
+      },
     };
 
     let statRows: any[] = [];
     let statRowsTotal = 0;
+    let hasFullReportStatStatusSplit = true;
     try {
       statRows = await this.prisma.reportStatistic.findMany({
         where,
         take: 5000,
       });
 
+      hasFullReportStatStatusSplit = statRows.every(
+        (s: any) =>
+          typeof s.confirmedCount === "number" &&
+          typeof s.falseAlarmCount === "number",
+      );
+
       for (const s of statRows) {
         const sevKey = this.mapSeverityToSlaKey(s.severity);
-        statRowsTotal += Number(s.totalCount) || 0;
-        severityBreakdown[sevKey].count += s.totalCount;
-        severityBreakdown[sevKey].resolved += s.resolvedCount;
+        const sTotal = Number(s.totalCount) || 0;
+        const sConfirmed = Number(s.confirmedCount) || 0;
+        const sResolved = Number(s.resolvedCount) || 0;
+        const sFalseAlarm = Number(s.falseAlarmCount) || 0;
+        statRowsTotal += sTotal;
+        severityBreakdown[sevKey].count += sTotal;
+        severityBreakdown[sevKey].resolved += sResolved;
+        if (hasFullReportStatStatusSplit) {
+          severityBreakdown[sevKey].confirmed =
+            (severityBreakdown[sevKey].confirmed ?? 0) + sConfirmed;
+          severityBreakdown[sevKey].dismissed =
+            (severityBreakdown[sevKey].dismissed ?? 0) + sFalseAlarm;
+          severityBreakdown[sevKey].pending =
+            (severityBreakdown[sevKey].pending ?? 0) +
+            Math.max(0, sTotal - sConfirmed - sResolved - sFalseAlarm);
+        }
       }
     } catch {
       // Bỏ qua lỗi truy vấn phụ nếu có
@@ -1076,10 +1218,29 @@ export class ReportingRepository {
       for (const inc of unrolledForSeverity) {
         const sevKey = this.mapSeverityToSlaKey(inc.severity);
         severityBreakdown[sevKey].count++;
-        const status = String(inc.status || "").toUpperCase();
-        if (status === "RESOLVED" || status === "CLOSED") {
+        const outcome = classifyIncidentOutcome(inc);
+        if (outcome === "resolved") {
           severityBreakdown[sevKey].resolved++;
+        } else if (hasFullReportStatStatusSplit) {
+          if (outcome === "pending") {
+            severityBreakdown[sevKey].pending =
+              (severityBreakdown[sevKey].pending ?? 0) + 1;
+          } else if (outcome === "confirmed") {
+            severityBreakdown[sevKey].confirmed =
+              (severityBreakdown[sevKey].confirmed ?? 0) + 1;
+          } else if (outcome === "dismissed") {
+            severityBreakdown[sevKey].dismissed =
+              (severityBreakdown[sevKey].dismissed ?? 0) + 1;
+          }
         }
+      }
+    }
+
+    if (!hasFullReportStatStatusSplit) {
+      for (const key of ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const) {
+        delete severityBreakdown[key].pending;
+        delete severityBreakdown[key].confirmed;
+        delete severityBreakdown[key].dismissed;
       }
     }
 
@@ -1392,8 +1553,15 @@ export class ReportingRepository {
         resolvedCount: 0,
       };
 
+      const maxNonFalse = Math.max(
+        0,
+        r.totalIncidents - r.openIncidents - r.falseAlarms,
+      );
       existing.totalIncidents += r.totalIncidents;
-      existing.trueViolations += r.trueViolations;
+      existing.trueViolations += Math.max(
+        r.trueViolations,
+        Math.min(r.resolvedIncidents, maxNonFalse),
+      );
       existing.falseAlarms += r.falseAlarms;
       existing.resolvedCount += r.resolvedIncidents;
       totalRolledUp += r.totalIncidents;
@@ -1801,12 +1969,12 @@ export class ReportingRepository {
           };
 
           item.totalViolations++;
-          const status = String(inc.status || "").toUpperCase();
-          if (status === "CONFIRMED") {
+          const outcome = classifyIncidentOutcome(inc);
+          if (outcome === "confirmed") {
             item.confirmedCount++;
-          } else if (status === "DISMISSED") {
+          } else if (outcome === "dismissed") {
             item.falseAlarmCount++;
-          } else if (status === "RESOLVED" || status === "CLOSED") {
+          } else if (outcome === "resolved") {
             item.resolvedCount++;
           }
 
