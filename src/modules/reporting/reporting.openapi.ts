@@ -1,16 +1,20 @@
 import { openapiRegistry } from "../../config/openapi/openapi.registry";
 import {
   dashboardFilterSchema,
+  siteBreakdownFilterSchema,
   dashboardKpiFilterSchema,
   hourlyRiskFilterSchema,
   trendsFilterSchema,
   cameraStatsFilterSchema,
+  zoneBreakdownFilterSchema,
   aiPerformanceFilterSchema,
   recordAiPerformanceSchema,
   aggregateDailySchema,
   createReportTemplateSchema,
+  updateReportTemplateSchema,
   generateReportSchema,
   reportHistoryQuerySchema,
+  reportHistoryCountsQuerySchema,
   reportContentQuerySchema,
   createAiModelSchema,
   createAiModelVersionSchema,
@@ -31,6 +35,10 @@ export function registerReportingOpenApi(): void {
   openapiRegistry.register(
     "CreateReportTemplateRequest",
     createReportTemplateSchema,
+  );
+  openapiRegistry.register(
+    "UpdateReportTemplateRequest",
+    updateReportTemplateSchema,
   );
   openapiRegistry.register("GenerateReportRequest", generateReportSchema);
   openapiRegistry.register("CreateAiModelRequest", createAiModelSchema);
@@ -729,6 +737,88 @@ export function registerReportingOpenApi(): void {
             }),
           },
         },
+      },
+    },
+  });
+
+  openapiRegistry.registerPath({
+    method: "get",
+    path: "/statistics/by-site",
+    tags: ["Reporting & Statistics"],
+    summary: "Lấy tổng hợp thống kê sự cố phân tách theo từng công trường trong 1 yêu cầu",
+    security: [{ BearerAuth: [] }],
+    request: { query: siteBreakdownFilterSchema },
+    responses: {
+      200: {
+        description: "Danh sách thống kê theo từng công trường",
+      },
+    },
+  });
+
+  openapiRegistry.registerPath({
+    method: "get",
+    path: "/statistics/by-zone",
+    tags: ["Reporting & Statistics"],
+    summary: "Lấy tổng hợp vi phạm phân tách theo từng khu vực làm việc",
+    security: [{ BearerAuth: [] }],
+    request: { query: zoneBreakdownFilterSchema },
+    responses: {
+      200: {
+        description: "Danh sách thống kê theo từng khu vực",
+      },
+    },
+  });
+
+  openapiRegistry.registerPath({
+    method: "patch",
+    path: "/reports/templates/{id}",
+    tags: ["Report Templates"],
+    summary: "Cập nhật hoặc bật/tắt trạng thái ACTIVE/INACTIVE của mẫu báo cáo (Chỉ ADMIN)",
+    security: [{ BearerAuth: [] }],
+    request: {
+      params: uuidParamSchema,
+      body: {
+        content: {
+          "application/json": {
+            schema: updateReportTemplateSchema,
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Cập nhật mẫu báo cáo thành công",
+      },
+    },
+  });
+
+  openapiRegistry.registerPath({
+    method: "get",
+    path: "/reports/history/counts",
+    tags: ["Reports & Exports"],
+    summary: "Lấy tổng số lượng hồ sơ báo cáo theo loại và trạng thái trong 1 truy vấn",
+    security: [{ BearerAuth: [] }],
+    request: { query: reportHistoryCountsQuerySchema },
+    responses: {
+      200: {
+        description: "Số lượng hồ sơ báo cáo theo danh mục",
+      },
+    },
+  });
+
+  openapiRegistry.registerPath({
+    method: "get",
+    path: "/reports/{id}/snapshot",
+    tags: ["Reports & Exports"],
+    summary: "Lấy dữ liệu snapshot JSON bất biến của báo cáo cho chế độ xem trực quan",
+    security: [{ BearerAuth: [] }],
+    request: {
+      params: uuidParamSchema,
+      query: reportContentQuerySchema,
+    },
+    responses: {
+      200: {
+        description: "Snapshot số liệu bất biến của báo cáo",
       },
     },
   });

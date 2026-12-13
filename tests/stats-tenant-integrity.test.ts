@@ -35,10 +35,13 @@ describe("Security Patch Verification: SEC-07, SEC-11, SEC-12, SEC-13", () => {
 
       await assert.rejects(
         async () => {
-          await service.aggregateDailyStats({
-            siteId: "0192e21b-8321-789a-bcde-000000000001",
-            statDate: "2026-10-15",
-          });
+          await service.aggregateDailyStats(
+            {
+              siteId: "0192e21b-8321-789a-bcde-000000000001",
+              statDate: "2026-10-15",
+            },
+            { actorRole: ROLES.ADMIN },
+          );
         },
         (err: any) => {
           assert.ok(err instanceof AppError);
@@ -61,10 +64,13 @@ describe("Security Patch Verification: SEC-07, SEC-11, SEC-12, SEC-13", () => {
       };
 
       const service = new ReportingService(mockRepo);
-      const res = await service.aggregateDailyStats({
-        siteId: "0192e21b-8321-789a-bcde-000000000001",
-        statDate: "2026-10-15",
-      });
+      const res = await service.aggregateDailyStats(
+        {
+          siteId: "0192e21b-8321-789a-bcde-000000000001",
+          statDate: "2026-10-15",
+        },
+        { actorRole: ROLES.ADMIN },
+      );
 
       assert.equal(upsertCalled, true);
       assert.equal(res.id, "stat-1");

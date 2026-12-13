@@ -14,8 +14,10 @@ import {
   RecordAiPerformanceDto,
   AggregateDailyDto,
   CreateReportTemplateDto,
+  UpdateReportTemplateDto,
   GenerateReportDto,
   ReportHistoryQueryDto,
+  ReportHistoryCountsQueryDto,
   CreateAiModelDto,
   CreateAiModelVersionDto,
   IngestStatisticEventDto,
@@ -27,6 +29,16 @@ function sanitizeAttachmentFileName(fileName?: string | null): string {
     .replace(/["\\/]+/g, "_")
     .trim();
   return cleaned || "report_export";
+}
+
+function toAsciiFallbackFileName(fileName: string): string {
+  const ascii = fileName
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, "_")
+    .replace(/["\\/]+/g, "_")
+    .trim();
+  return ascii || "report_export";
 }
 
 export class ReportingController {
@@ -196,6 +208,46 @@ export class ReportingController {
     }
   };
 
+  getSiteBreakdown = async (
+    req: Request<unknown, unknown, unknown, DashboardFilterDto>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const siteBreakdown = await this.service.getSiteBreakdown(
+        req.query,
+        req.user,
+        this.extractCallOptions(req),
+      );
+      return res.status(200).json({
+        success: true,
+        data: siteBreakdown,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+  getZoneBreakdown = async (
+    req: Request<unknown, unknown, unknown, CameraStatsFilterDto>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const zoneBreakdown = await this.service.getZoneBreakdown(
+        req.query,
+        req.user,
+        this.extractCallOptions(req),
+      );
+      return res.status(200).json({
+        success: true,
+        data: zoneBreakdown,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
   getAiPerformance = async (
     req: Request<unknown, unknown, unknown, AiPerformanceFilterDto>,
     res: Response,
@@ -334,6 +386,31 @@ export class ReportingController {
     }
   };
 
+  updateReportTemplate = async (
+    req: Request<{ id: string }, unknown, UpdateReportTemplateDto>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const updated = await this.service.updateReportTemplate(
+        req.params.id,
+        req.body,
+        {
+          actorId: req.user?.id,
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+        },
+      );
+      return res.status(200).json({
+        success: true,
+        message: "Report template updated successfully",
+        data: updated,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
   deleteReportTemplate = async (
     req: Request<{ id: string }>,
     res: Response,
@@ -367,11 +444,31 @@ export class ReportingController {
         actorSiteId: req.user?.siteId,
         ipAddress: req.ip,
         userAgent: req.get("user-agent"),
+        callOptions: this.extractCallOptions(req),
       });
       return res.status(201).json({
         success: true,
         message: "Report generated successfully",
         data: generated,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+  getReportHistoryCounts = async (
+    req: Request<unknown, unknown, unknown, ReportHistoryCountsQueryDto>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const counts = await this.service.getReportHistoryCounts(
+        req.query,
+        req.user,
+      );
+      return res.status(200).json({
+        success: true,
+        data: counts,
       });
     } catch (error) {
       return next(error);
@@ -419,6 +516,39 @@ export class ReportingController {
     }
   };
 
+  getReportGenerationSnapshot = async (
+    req: Request<{ id: string }>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const rawGroupBy = req.query?.groupBy;
+      const validGroupBy: StatisticGroupBy | undefined =
+        rawGroupBy === STATISTIC_GROUP_BY.DAY ||
+        rawGroupBy === STATISTIC_GROUP_BY.WEEK ||
+        rawGroupBy === STATISTIC_GROUP_BY.MONTH
+          ? rawGroupBy
+          : undefined;
+      const callOptions = validGroupBy
+        ? { ...this.extractCallOptions(req), groupBy: validGroupBy }
+        : this.extractCallOptions(req);
+
+      const snapshot = await this.service.getReportGenerationSnapshot(
+        req.params.id,
+        req.user?.id,
+        req.user?.role,
+        callOptions,
+        this.extractUserSiteIds(req),
+      );
+      return res.status(200).json({
+        success: true,
+        data: snapshot,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
   getReportGenerationContent = async (
     req: Request<{ id: string }>,
     res: Response,
@@ -444,12 +574,14 @@ export class ReportingController {
         this.extractUserSiteIds(req),
       );
       const safeFileName = sanitizeAttachmentFileName(file.fileName);
+      const asciiFileName = toAsciiFallbackFileName(safeFileName);
+      const contentDisposition =
+        safeFileName === asciiFileName
+          ? `attachment; filename="${asciiFileName}"`
+          : `attachment; filename="${asciiFileName}"; filename*=UTF-8''${encodeURIComponent(safeFileName)}`;
       res.setHeader("Content-Type", file.contentType);
       res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${safeFileName}"`,
-      );
+      res.setHeader("Content-Disposition", contentDisposition);
       return res.status(200).send(file.content);
     } catch (error) {
       return next(error);

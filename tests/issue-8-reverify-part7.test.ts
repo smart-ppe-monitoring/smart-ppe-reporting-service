@@ -44,7 +44,7 @@ describe("Issue #8: Re-verify Part 7 (Lifecycle Event Accuracy, Report Tenancy F
         detectedAt: "2026-12-01T08:00:00.000Z",
       };
 
-      // 1. CONFIRMED -> RESOLVED (+1 resolved)
+      // 1. CONFIRMED -> RESOLVED (+1 resolved, -1 confirmed)
       const r1: any = await service.handleIncidentLifecycleEvent({
         eventType: "ppe.incident.status_changed",
         payload: {
@@ -56,7 +56,7 @@ describe("Issue #8: Re-verify Part 7 (Lifecycle Event Accuracy, Report Tenancy F
       assert.equal(r1?.ingested, true);
       assert.equal(upsertCalls.length, 1);
       assert.equal(upsertCalls[0].resolvedCount, 1);
-      assert.equal(upsertCalls[0].confirmedCount, 0);
+      assert.equal(upsertCalls[0].confirmedCount, -1);
       assert.equal(upsertCalls[0].falseAlarmCount, 0);
 
       // 2. RESOLVED -> CLOSED (must NOT double-count resolvedCount)

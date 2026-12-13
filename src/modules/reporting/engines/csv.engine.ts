@@ -61,11 +61,12 @@ export class CsvReportEngine {
         "templateName",
       ]),
     );
+    const siteDisplay = data.siteName || data.siteId || "Tất cả công trường";
     lines.push(
       this.row([
         data.reportId,
         data.reportType,
-        data.siteId,
+        siteDisplay,
         data.periodStart,
         data.periodEnd,
         data.generatedBy,
@@ -75,6 +76,11 @@ export class CsvReportEngine {
       ]),
     );
     lines.push("");
+
+    const resolutionPct =
+      data.summary.trueViolations > 0
+        ? Number(((data.summary.resolvedIncidents / data.summary.trueViolations) * 100).toFixed(1))
+        : "—";
 
     // 2. Tổng hợp KPI HSE
     lines.push(this.row(["I. CHỈ SỐ AN TOÀN & TUÂN THỦ HSE"]));
@@ -100,7 +106,14 @@ export class CsvReportEngine {
       ]),
     );
     lines.push(
-      this.row(["Cảnh báo sai (False Alarms)", data.summary.falseAlarms, "lần"]),
+      this.row([
+        "Tỷ lệ khắc phục",
+        resolutionPct,
+        resolutionPct === "—" ? "" : "%",
+      ]),
+    );
+    lines.push(
+      this.row(["Cảnh báo sai", data.summary.falseAlarms, "lần"]),
     );
     lines.push(
       this.row(["Tỷ lệ cảnh báo sai", data.summary.falseAlarmRate, "%"]),
@@ -186,6 +199,33 @@ export class CsvReportEngine {
       });
     }
     lines.push("");
+
+    if (data.zoneRankings && data.zoneRankings.length > 0) {
+      lines.push(this.row(["II.1 PHÂN BỔ VI PHẠM THEO KHU VỰC LÀM VIỆC"]));
+      lines.push(
+        this.row([
+          "STT",
+          "Khu vực",
+          "Số camera",
+          "Tổng sự cố",
+          "Đã xác nhận",
+          "Đã khắc phục",
+        ]),
+      );
+      data.zoneRankings.forEach((z, idx) => {
+        lines.push(
+          this.row([
+            idx + 1,
+            z.zoneName,
+            z.cameraCount,
+            z.totalViolations,
+            z.confirmedCount,
+            z.resolvedCount,
+          ]),
+        );
+      });
+      lines.push("");
+    }
 
     // 4. Bảng xếp hạng điểm nóng Camera
     lines.push(this.row(["III. BẢNG XẾP HẠNG ĐIỂM NÓNG CAMERA VI PHẠM"]));

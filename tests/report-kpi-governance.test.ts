@@ -29,13 +29,16 @@ describe("Security Patch Verification: SEC-23, SEC-24, SEC-25, SEC-26", () => {
 
       await assert.rejects(
         async () => {
-          await service.generateReport({
-            templateId: "018f0a00-0000-7000-8000-000000000001",
-            siteId: "018f0a00-0000-7000-8000-000000000002",
-            reportType: REPORT_TYPE.MONTHLY,
-            periodStart: "2026-10-01",
-            periodEnd: "2026-10-31",
-          });
+          await service.generateReport(
+            {
+              templateId: "018f0a00-0000-7000-8000-000000000001",
+              siteId: "018f0a00-0000-7000-8000-000000000002",
+              reportType: REPORT_TYPE.MONTHLY,
+              periodStart: "2026-10-01",
+              periodEnd: "2026-10-31",
+            },
+            { actorRole: ROLES.ADMIN },
+          );
         },
         (err: any) => {
           assert(err instanceof AppError);
@@ -88,7 +91,10 @@ describe("Security Patch Verification: SEC-23, SEC-24, SEC-25, SEC-26", () => {
           periodStart: "2026-10-01",
           periodEnd: "2026-10-31",
         },
-        { actorId: "018f0a00-0000-7000-8000-000000000777" },
+        {
+          actorId: "018f0a00-0000-7000-8000-000000000777",
+          actorRole: ROLES.ADMIN,
+        },
       );
 
       assert.equal(result.id, "018f0a00-0000-7000-8000-000000000099");
@@ -104,13 +110,16 @@ describe("Security Patch Verification: SEC-23, SEC-24, SEC-25, SEC-26", () => {
 
       await assert.rejects(
         async () => {
-          await service.generateReport({
-            templateId: "018f0a00-0000-7000-8000-000000000001",
-            siteId: "018f0a00-0000-7000-8000-000000000002",
-            reportType: REPORT_TYPE.MONTHLY,
-            periodStart: "2026-10-01",
-            periodEnd: "2026-10-31",
-          });
+          await service.generateReport(
+            {
+              templateId: "018f0a00-0000-7000-8000-000000000001",
+              siteId: "018f0a00-0000-7000-8000-000000000002",
+              reportType: REPORT_TYPE.MONTHLY,
+              periodStart: "2026-10-01",
+              periodEnd: "2026-10-31",
+            },
+            { actorRole: ROLES.ADMIN },
+          );
         },
         (err: any) => {
           assert(err instanceof AppError);

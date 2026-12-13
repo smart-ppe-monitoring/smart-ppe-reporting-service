@@ -3,14 +3,17 @@ import {
   REPORT_TYPE,
   REPORT_STATUS,
   REPORT_FILE_TYPE,
+  REPORT_TEMPLATE_STATUS,
   AI_MODEL_TYPE,
   AI_TELEMETRY_LIMITS,
   STATISTIC_GROUP_BY,
 } from "../../common/constants/reporting.constant";
+import { formatVietnamDate } from "../../common/helpers/date.helper";
 
 const dateRegex = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const semverRegex = /^v?\d+\.\d+\.\d+$/;
 const codeRegex = /^[A-Za-z0-9_.-]+$/;
+const safeTemplateFilePathRegex = /^(?!.*\.\.)(?!.*:\/\/)[A-Za-z0-9._\/-]+$/;
 const MAX_DATE_RANGE_DAYS = 90;
 
 export function isValidCalendarDate(val: string): boolean {
@@ -29,9 +32,11 @@ export function isDateRangeWithinDays(
   endDate?: string,
   maxDays = MAX_DATE_RANGE_DAYS,
 ): boolean {
-  if (!startDate || !endDate) return true;
+  if (!startDate && !endDate) return true;
+  if (!startDate) return true;
+  const effectiveEnd = endDate || formatVietnamDate(new Date(), "YYYY-MM-DD");
   const start = new Date(startDate).getTime();
-  const end = new Date(endDate).getTime();
+  const end = new Date(effectiveEnd).getTime();
   if (Number.isNaN(start) || Number.isNaN(end)) return false;
   const diffDays = (end - start) / (1000 * 3600 * 24);
   return diffDays <= maxDays;
@@ -93,6 +98,13 @@ export const hourlyRiskFilterSchema = z
       .optional(),
   })
   .refine(
+    (data) => !(data.date && (data.startDate || data.endDate)),
+    {
+      message: "Không được truyền đồng thời date và startDate/endDate",
+      path: ["date"],
+    },
+  )
+  .refine(
     (data) => {
       if (data.startDate && data.endDate) {
         return data.startDate <= data.endDate;
@@ -145,6 +157,8 @@ export const dashboardFilterSchema = z
       path: ["endDate"],
     },
   );
+
+export const siteBreakdownFilterSchema = dashboardFilterSchema;
 
 export const trendsFilterSchema = z
   .object({
@@ -221,6 +235,8 @@ export const cameraStatsFilterSchema = z
       path: ["endDate"],
     },
   );
+
+export const zoneBreakdownFilterSchema = cameraStatsFilterSchema;
 
 export const aiPerformanceFilterSchema = z
   .object({
@@ -323,7 +339,12 @@ export const createReportTemplateSchema = z.object({
     .max(50)
     .regex(codeRegex, "Mã mẫu chỉ được chứa chữ cái, chữ số, dấu chấm, gạch ngang hoặc gạch dưới"),
   description: z.string().trim().max(500).optional(),
-  filePath: z.string().trim().optional(),
+  filePath: z
+    .string()
+    .trim()
+    .max(255)
+    .regex(safeTemplateFilePathRegex, "Đường dẫn mẫu không hợp lệ")
+    .optional(),
   fileName: z.string().trim().max(255).optional(),
   fileType: z
     .enum([
@@ -339,10 +360,50 @@ export const createReportTemplateSchema = z.object({
     .default("1.0.0"),
 });
 
+export const updateReportTemplateSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Tên mẫu báo cáo phải có ít nhất 2 ký tự")
+      .max(150)
+      .optional(),
+    description: z.string().trim().max(500).nullable().optional(),
+    fileType: z
+      .enum([
+        REPORT_FILE_TYPE.PDF,
+        REPORT_FILE_TYPE.EXCEL,
+        REPORT_FILE_TYPE.CSV,
+        REPORT_FILE_TYPE.JSON,
+      ])
+      .optional(),
+    version: z
+      .string()
+      .regex(semverRegex, "Phiên bản phải theo chuẩn SemVer (ví dụ: 1.0.0)")
+      .optional(),
+    status: z
+      .enum([
+        REPORT_TEMPLATE_STATUS.ACTIVE,
+        REPORT_TEMPLATE_STATUS.INACTIVE,
+      ])
+      .optional(),
+  })
+  .refine(
+    (data) =>
+      data.name !== undefined ||
+      data.description !== undefined ||
+      data.fileType !== undefined ||
+      data.version !== undefined ||
+      data.status !== undefined,
+    {
+      message: "Cần cung cấp ít nhất một trường để cập nhật mẫu báo cáo",
+    },
+  );
+
 export const generateReportSchema = z
   .object({
     templateId: z.string().uuid("templateId phải đúng định dạng UUID"),
-    siteId: z.string().uuid("siteId phải đúng định dạng UUID"),
+    siteId: z.string().uuid("siteId phải đúng định dạng UUID").nullable().optional(),
     reportType: z.enum([
       REPORT_TYPE.DAILY,
       REPORT_TYPE.WEEKLY,
@@ -370,6 +431,10 @@ export const generateReportSchema = z
       path: ["periodEnd"],
     },
   );
+
+export const reportHistoryCountsQuerySchema = z.object({
+  siteId: z.string().uuid("siteId phải đúng định dạng UUID").optional(),
+});
 
 export const reportHistoryQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -436,7 +501,15 @@ export const createAiModelVersionSchema = z.object({
     .trim()
     .regex(/^\d+x\d+$/i, "Kích thước đầu vào phải theo định dạng WxH (ví dụ: 640x640)")
     .default("640x640"),
-  metrics: z.record(z.unknown()).optional(),
+  metrics: z
+    .record(
+      z.string().max(64),
+      z.union([z.number().finite(), z.string().max(128), z.boolean(), z.null()]),
+    )
+    .refine((obj) => Object.keys(obj).length <= 25, {
+      message: "metrics chỉ được chứa tối đa 25 thuộc tính",
+    })
+    .optional(),
 });
 
 export const activeModelVersionQuerySchema = z.object({
@@ -475,7 +548,23 @@ export const versionIdParamSchema = z.object({
 
 export const ingestStatisticEventSchema = z.object({
   eventType: z.string().trim().min(1, "eventType là bắt buộc").max(100),
-  payload: z.record(z.unknown()),
+  payload: z
+    .object({
+      eventId: z.string().trim().max(128).optional(),
+      siteId: z.string().uuid("payload.siteId phải đúng định dạng UUID").optional(),
+      site: z.object({ id: z.string().uuid() }).passthrough().optional(),
+      cameraId: z.string().uuid().nullable().optional(),
+      camera: z.object({ id: z.string().uuid() }).passthrough().nullable().optional(),
+      violationType: z.string().trim().max(50).optional(),
+      severity: z.string().trim().max(30).optional(),
+      statDate: z.string().trim().max(64).optional(),
+      detectedAt: z.string().trim().max(64).optional(),
+      timestamp: z.string().trim().max(64).optional(),
+      previousStatus: z.string().trim().max(50).optional(),
+      oldStatus: z.string().trim().max(50).optional(),
+      newStatus: z.string().trim().max(50).optional(),
+    })
+    .passthrough(),
 });
 
 const emptyStringToUndefined = (val: unknown) =>

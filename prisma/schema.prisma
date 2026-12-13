@@ -30,7 +30,7 @@ model ReportTemplate {
 model ReportGeneration {
   id           String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   templateId   String   @map("template_id") @db.Uuid
-  siteId       String   @map("site_id") @db.Uuid
+  siteId       String?  @map("site_id") @db.Uuid
   reportType   String   @map("report_type") @db.VarChar(50)
   periodStart  DateTime @map("period_start") @db.Date
   periodEnd    DateTime @map("period_end") @db.Date
@@ -38,6 +38,7 @@ model ReportGeneration {
   status       String   @default("COMPLETED") @db.VarChar(30)
   filePath     String?  @map("file_path") @db.Text
   fileName     String?  @map("file_name") @db.VarChar(255)
+  snapshotData Json?    @map("snapshot_data")
   errorMessage String?  @map("error_message") @db.Text
   generatedAt  DateTime @default(now()) @map("generated_at")
   createdAt    DateTime @default(now()) @map("created_at")
@@ -45,6 +46,9 @@ model ReportGeneration {
   template ReportTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
 
   @@index([siteId, generatedAt])
+  @@index([reportType, generatedAt])
+  @@index([status, generatedAt])
+  @@index([templateId])
   @@map("report_generations")
 }
 

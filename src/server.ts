@@ -15,6 +15,7 @@ import {
   ensureDefaultReportTemplates,
 } from "./database/reporting.client";
 import { closeAiModelDeployNotifierRedis } from "./modules/reporting/reporting.service";
+import { closeSharedRateLimitRedisClient } from "./middlewares/rate-limit.middleware";
 
 const PORT = envConfig.reporting.port || 8894;
 
@@ -78,6 +79,12 @@ export async function handleReportingShutdown(signal: string): Promise<void> {
     });
 
     // 3. Close cached Redis clients & disconnect database client
+    await closeSharedRateLimitRedisClient().catch((err: unknown) => {
+      console.warn(
+        "[Reporting Service] Error closing shared rate limit Redis client:",
+        (err as Error)?.message || err,
+      );
+    });
     await closeAiModelDeployNotifierRedis().catch((err: unknown) => {
       console.warn(
         "[Reporting Service] Error closing AI deploy notifier Redis client:",

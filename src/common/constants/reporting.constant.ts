@@ -113,6 +113,10 @@ export const REPORT_TEMPLATE_CODE = {
 export type ReportTemplateCode =
   (typeof REPORT_TEMPLATE_CODE)[keyof typeof REPORT_TEMPLATE_CODE];
 
+export const DEFAULT_REPORT_TEMPLATE_CODES = new Set<string>(
+  Object.values(REPORT_TEMPLATE_CODE),
+);
+
 export const DEFAULT_REPORT_TEMPLATES = [
   {
     code: REPORT_TEMPLATE_CODE.PPE_DAILY_SHIFT,

@@ -7,20 +7,26 @@ import { requireInternalServiceToken } from "../../middlewares/internal-auth.mid
 import {
   requirePermission,
   requireAnyPermission,
+  requireAdminRole,
 } from "../../middlewares/permission.middleware";
+import { heavyExportRateLimitMiddleware } from "../../middlewares/rate-limit.middleware";
 import { PERMISSIONS } from "../../common/constants/permission.constant";
 import {
   dashboardFilterSchema,
+  siteBreakdownFilterSchema,
   dashboardKpiFilterSchema,
   hourlyRiskFilterSchema,
   trendsFilterSchema,
   cameraStatsFilterSchema,
+  zoneBreakdownFilterSchema,
   aiPerformanceFilterSchema,
   recordAiPerformanceSchema,
   aggregateDailySchema,
   createReportTemplateSchema,
+  updateReportTemplateSchema,
   generateReportSchema,
   reportHistoryQuerySchema,
+  reportHistoryCountsQuerySchema,
   reportContentQuerySchema,
   createAiModelSchema,
   createAiModelVersionSchema,
@@ -101,6 +107,20 @@ statisticRouter.get(
 );
 
 statisticRouter.get(
+  "/by-site",
+  requirePermission(PERMISSIONS.PPE_REPORTING_READ),
+  validate(siteBreakdownFilterSchema, "query"),
+  controller.getSiteBreakdown,
+);
+
+statisticRouter.get(
+  "/by-zone",
+  requirePermission(PERMISSIONS.PPE_REPORTING_READ),
+  validate(zoneBreakdownFilterSchema, "query"),
+  controller.getZoneBreakdown,
+);
+
+statisticRouter.get(
   "/ai-performance",
   requirePermission(PERMISSIONS.PPE_AI_METRICS_READ),
   validate(aiPerformanceFilterSchema, "query"),
@@ -117,6 +137,7 @@ statisticRouter.post(
 statisticRouter.post(
   "/aggregate-daily",
   requirePermission(PERMISSIONS.PPE_REPORTING_EXPORT),
+  heavyExportRateLimitMiddleware,
   validate(aggregateDailySchema, "body"),
   controller.aggregateDaily,
 );
@@ -143,13 +164,24 @@ reportRouter.get(
 reportRouter.post(
   "/templates",
   requirePermission(PERMISSIONS.PPE_REPORTING_EXPORT),
+  requireAdminRole,
   validate(createReportTemplateSchema, "body"),
   controller.createReportTemplate,
+);
+
+reportRouter.patch(
+  "/templates/:id",
+  requirePermission(PERMISSIONS.PPE_REPORTING_EXPORT),
+  requireAdminRole,
+  validate(uuidParamSchema, "params"),
+  validate(updateReportTemplateSchema, "body"),
+  controller.updateReportTemplate,
 );
 
 reportRouter.delete(
   "/templates/:id",
   requirePermission(PERMISSIONS.PPE_REPORTING_EXPORT),
+  requireAdminRole,
   validate(uuidParamSchema, "params"),
   controller.deleteReportTemplate,
 );
@@ -157,8 +189,16 @@ reportRouter.delete(
 reportRouter.post(
   "/generate",
   requirePermission(PERMISSIONS.PPE_REPORTING_EXPORT),
+  heavyExportRateLimitMiddleware,
   validate(generateReportSchema, "body"),
   controller.generateReport,
+);
+
+reportRouter.get(
+  "/history/counts",
+  requirePermission(PERMISSIONS.PPE_REPORTING_READ),
+  validate(reportHistoryCountsQuerySchema, "query"),
+  controller.getReportHistoryCounts,
 );
 
 reportRouter.get(
@@ -179,11 +219,23 @@ reportRouter.get(
 );
 
 reportRouter.get(
+  "/:id/snapshot",
+  requireAnyPermission(
+    PERMISSIONS.PPE_REPORTING_READ,
+    PERMISSIONS.PPE_REPORTING_EXPORT,
+  ),
+  validate(uuidParamSchema, "params"),
+  validate(reportContentQuerySchema, "query"),
+  controller.getReportGenerationSnapshot,
+);
+
+reportRouter.get(
   "/:id/content",
   requireAnyPermission(
     PERMISSIONS.PPE_REPORTING_READ,
     PERMISSIONS.PPE_REPORTING_EXPORT,
   ),
+  heavyExportRateLimitMiddleware,
   validate(uuidParamSchema, "params"),
   validate(reportContentQuerySchema, "query"),
   controller.getReportGenerationContent,

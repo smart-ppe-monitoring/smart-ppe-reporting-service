@@ -192,7 +192,7 @@ describe("Dashboard KPI & Real-time Fallback Suite", () => {
         offline: 6,
       });
 
-      const kpi: DashboardKpiDto = await service.getDashboardKpi({});
+      const kpi: DashboardKpiDto = await service.getDashboardKpi({}, { role: "ADMIN" });
 
       assert.deepEqual(kpi, {
         totalIncidents: 12,
@@ -259,11 +259,14 @@ describe("Dashboard KPI & Real-time Fallback Suite", () => {
         offline: 0,
       });
 
-      const kpi = await service.getDashboardKpi({
-        siteId: "019313a4-23b4-7890-8123-456789abcdef",
-        startDate: "2026-11-01",
-        endDate: "2026-11-07",
-      });
+      const kpi = await service.getDashboardKpi(
+        {
+          siteId: "019313a4-23b4-7890-8123-456789abcdef",
+          startDate: "2026-11-01",
+          endDate: "2026-11-07",
+        },
+        { role: "ADMIN" },
+      );
 
       assert.equal(capturedFilter.startDate, "2026-11-01");
       assert.equal(capturedFilter.endDate, "2026-11-07");

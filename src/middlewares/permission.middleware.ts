@@ -143,3 +143,27 @@ export function requireAnyPermission(...permissions: string[]) {
     }
   };
 }
+
+/**
+ * Chỉ cho phép Quản trị viên hệ thống (ADMIN) thực hiện thao tác quản trị dùng chung toàn cục
+ * (ví dụ: Tạo / Sửa / Bật-tắt / Xóa mẫu báo cáo dùng chung).
+ */
+export function requireAdminRole(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): void {
+  if (!req.user || !req.user.role) {
+    return next(new AppError("Unauthorized", 401, ERROR_CODE.UNAUTHORIZED));
+  }
+  if (req.user.role !== ROLES.ADMIN && req.user.role !== "ADMIN") {
+    return next(
+      new AppError(
+        "Chỉ quản trị viên hệ thống mới có quyền thực hiện thao tác này",
+        403,
+        ERROR_CODE.FORBIDDEN,
+      ),
+    );
+  }
+  next();
+}

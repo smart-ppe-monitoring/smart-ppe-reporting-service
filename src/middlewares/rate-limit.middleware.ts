@@ -9,7 +9,10 @@ export interface RateLimitOptions {
   message?: string;
   keyGenerator?: (req: Request) => string;
   redisClient?: IORedis;
+  skip?: (req: Request) => boolean;
 }
+
+const MAX_IN_MEMORY_BUCKETS = 10_000;
 
 let sharedRedisClient: IORedis | null = null;
 let isRedisConnected = false;
@@ -29,14 +32,27 @@ export function getSharedRateLimitRedisClient(): IORedis | null {
       host: envConfig.redis.host,
       port: envConfig.redis.port,
       password: envConfig.redis.password,
+      ...(envConfig.redis.tls ? { tls: {} } : {}),
       lazyConnect: true,
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
-      retryStrategy: () => null, // Không thử lại vô hạn để tránh treo event loop
+      retryStrategy: (times: number) => Math.min(times * 500, 10_000),
     });
 
+    sharedRedisClient.on("ready", () => {
+      isRedisConnected = true;
+    });
     sharedRedisClient.on("connect", () => {
       isRedisConnected = true;
+    });
+    sharedRedisClient.on("reconnecting", () => {
+      isRedisConnected = false;
+    });
+    sharedRedisClient.on("close", () => {
+      isRedisConnected = false;
+    });
+    sharedRedisClient.on("end", () => {
+      isRedisConnected = false;
     });
     sharedRedisClient.on("error", () => {
       isRedisConnected = false;
@@ -46,6 +62,40 @@ export function getSharedRateLimitRedisClient(): IORedis | null {
     });
   }
   return isRedisConnected ? sharedRedisClient : null;
+}
+
+export async function closeSharedRateLimitRedisClient(): Promise<void> {
+  const client = sharedRedisClient;
+  sharedRedisClient = null;
+  isRedisConnected = false;
+  if (!client) return;
+  try {
+    await client.quit();
+  } catch {
+    client.disconnect();
+  }
+}
+
+function setBoundedBucket(
+  map: Map<string, { count: number; resetAt: number }>,
+  key: string,
+  value: { count: number; resetAt: number },
+  now: number,
+): void {
+  if (map.size >= MAX_IN_MEMORY_BUCKETS && !map.has(key)) {
+    for (const [existingKey, rec] of map.entries()) {
+      if (now > rec.resetAt) {
+        map.delete(existingKey);
+      }
+      if (map.size < MAX_IN_MEMORY_BUCKETS) break;
+    }
+    while (map.size >= MAX_IN_MEMORY_BUCKETS) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
 }
 
 /**
@@ -79,6 +129,10 @@ export function createRateLimiter(options: RateLimitOptions = {}) {
     res: Response,
     next: NextFunction,
   ): void | Promise<void> => {
+    if (options.skip?.(req)) {
+      next();
+      return;
+    }
     const clientIp = req.ip || req.socket.remoteAddress || "unknown";
     const rawRoute = req.baseUrl || req.path || "";
     // SEC-17: Chuẩn hóa route prefix bằng cách loại bỏ prefix '/api/v1' (ví dụ '/api/v1/statistics' -> '/statistics')
@@ -96,7 +150,7 @@ export function createRateLimiter(options: RateLimitOptions = {}) {
 
       if (!record || now > record.resetAt) {
         const resetAt = now + windowMs;
-        requestCounts.set(key, { count: 1, resetAt });
+        setBoundedBucket(requestCounts, key, { count: 1, resetAt }, now);
 
         res.setHeader("X-RateLimit-Limit", maxRequests);
         res.setHeader("X-RateLimit-Remaining", Math.max(0, maxRequests - 1));
@@ -192,7 +246,7 @@ export function createRateLimiter(options: RateLimitOptions = {}) {
       const record = requestCounts.get(key);
       if (!record || now > record.resetAt) {
         const resetAt = now + windowMs;
-        requestCounts.set(key, { count: 1, resetAt });
+        setBoundedBucket(requestCounts, key, { count: 1, resetAt }, now);
         res.setHeader("X-RateLimit-Limit", maxRequests);
         res.setHeader("X-RateLimit-Remaining", Math.max(0, maxRequests - 1));
         res.setHeader("X-RateLimit-Reset", Math.ceil(resetAt / 1000));
@@ -230,6 +284,25 @@ export const rateLimitMiddleware = createRateLimiter({
   windowMs: envConfig.rateLimit.windowMs,
   maxRequests: envConfig.rateLimit.maxRequests,
   message: "Too many requests, please try again later",
+  skip: (req) =>
+    req.path.startsWith("/internal/") &&
+    Boolean(req.headers?.["x-internal-service-token"]),
+});
+
+/**
+ * Rate Limiter riêng cho các tác vụ xuất file / tổng hợp nặng (PDF/Excel/Daily Rollup)
+ * tránh nghẽn CPU & OOM trên container 512MB.
+ */
+export const heavyExportRateLimitMiddleware = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: process.env.NODE_ENV === "test" ? 1000 : 30,
+  message: "Quá nhiều yêu cầu xuất báo cáo hoặc tổng hợp dữ liệu nặng, vui lòng thử lại sau ít phút",
+  keyGenerator: (req) => {
+    const actor = req.user?.id || req.ip || req.socket.remoteAddress || "unknown";
+    const rawRoute = req.baseUrl || req.path || "";
+    const normalizedRoute = rawRoute.replace(/^\/api\/v1/, "") || "/";
+    return `heavy:${actor}:${normalizedRoute}`;
+  },
 });
 
 /**

@@ -4,6 +4,10 @@ import {
   ReportingCallOptions,
 } from "./reporting.repository";
 import {
+  reportingPrisma,
+  DEFAULT_REPORTING_TRANSACTION_OPTIONS,
+} from "../../database/reporting.client";
+import {
   DashboardFilterDto,
   DashboardKpiFilterDto,
   DashboardKpiDto,
@@ -18,14 +22,19 @@ import {
   TrendItemDto,
   ViolationTypeStatDto,
   CameraStatDto,
+  ZoneStatDto,
+  SiteSummaryItemDto,
   AiPerformanceStatDto,
   RecordAiPerformanceDto,
   AggregateDailyDto,
   ReportTemplateDto,
   CreateReportTemplateDto,
+  UpdateReportTemplateDto,
   GenerateReportDto,
   ReportGenerationDto,
   ReportHistoryQueryDto,
+  ReportHistoryCountsQueryDto,
+  ReportHistoryCountsDto,
   AiModelDto,
   CreateAiModelDto,
   AiModelVersionDto,
@@ -46,6 +55,7 @@ import {
   AI_MODEL_DEPLOY_SYNC_CHANNEL,
   AI_MODEL_DEPLOY_SYNC_STATUS,
   AI_MODEL_STATUS,
+  DEFAULT_REPORT_TEMPLATE_CODES,
   REPORT_TEMPLATE_STATUS,
 } from "../../common/constants/reporting.constant";
 import {
@@ -503,11 +513,46 @@ export class ReportingService {
     }
   }
 
+  private readonly processedLifecycleEventIds = new Map<string, number>();
+
+  private isDuplicateLifecycleEvent(eventId?: string): boolean {
+    if (!eventId) return false;
+    const now = Date.now();
+    const ttlMs = 24 * 60 * 60 * 1000;
+    const prev = this.processedLifecycleEventIds.get(eventId);
+    if (prev !== undefined && now - prev < ttlMs) {
+      return true;
+    }
+    if (this.processedLifecycleEventIds.size >= 5000) {
+      for (const [k, ts] of this.processedLifecycleEventIds.entries()) {
+        if (now - ts >= ttlMs) {
+          this.processedLifecycleEventIds.delete(k);
+        }
+        if (this.processedLifecycleEventIds.size < 4500) break;
+      }
+      if (this.processedLifecycleEventIds.size >= 5000) {
+        const oldestKey = this.processedLifecycleEventIds.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.processedLifecycleEventIds.delete(oldestKey);
+        }
+      }
+    }
+    this.processedLifecycleEventIds.set(eventId, now);
+    return false;
+  }
+
   private assertSiteAccess(
     siteId: string,
     user?: { role?: string; siteIds?: string[]; siteId?: string },
   ): void {
-    if (!user || user.role === ROLES.ADMIN || user.role === "ADMIN") {
+    if (!user || !user.role) {
+      throw new AppError(
+        "Bạn không có quyền truy cập dữ liệu thống kê của cơ sở này",
+        403,
+        ERROR_CODE.FORBIDDEN,
+      );
+    }
+    if (user.role === ROLES.ADMIN || user.role === "ADMIN") {
       return;
     }
     const permittedSites = this.getPermittedSites(user);
@@ -533,7 +578,14 @@ export class ReportingService {
     filter: T,
     user?: { role?: string; siteIds?: string[]; siteId?: string },
   ): T {
-    if (!user || user.role === ROLES.ADMIN || user.role === "ADMIN") {
+    if (!user || !user.role) {
+      throw new AppError(
+        "Bạn không có quyền truy cập dữ liệu thống kê của cơ sở này",
+        403,
+        ERROR_CODE.FORBIDDEN,
+      );
+    }
+    if (user.role === ROLES.ADMIN || user.role === "ADMIN") {
       return filter;
     }
 
@@ -791,6 +843,249 @@ export class ReportingService {
   ): Promise<CameraStatDto[]> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
     return this.repository.getCameraRankings(scopedFilter, callOptions);
+  }
+
+  private buildServiceHttpHeaders(
+    callOptions?: { authHeader?: string; requestId?: string },
+  ): Record<string, string> {
+    const headers: Record<string, string> = {};
+    if (callOptions?.requestId) {
+      headers[GATEWAY_HEADERS.REQUEST_ID] = callOptions.requestId;
+    }
+    if (envConfig.gateway.internalSecret) {
+      headers[GATEWAY_HEADERS.INTERNAL_SECRET] = envConfig.gateway.internalSecret;
+    }
+    if (callOptions?.authHeader) {
+      headers["Authorization"] = callOptions.authHeader;
+    }
+    if (envConfig.internalService?.token?.trim()) {
+      headers[GATEWAY_HEADERS.INTERNAL_SERVICE_TOKEN] =
+        envConfig.internalService.token.trim();
+    }
+    return headers;
+  }
+
+  private async fetchAllSitesCatalog(
+    callOptions?: ReportingCallOptions,
+  ): Promise<Array<{ id: string; name: string }>> {
+    const headers = this.buildServiceHttpHeaders(callOptions);
+    if (!headers["Authorization"]) {
+      return [];
+    }
+    const items: Array<{ id: string; name: string }> = [];
+    let page = 1;
+    let totalPages = 1;
+    while (page <= totalPages && page <= 20) {
+      const res = await fetchInternalService<any>(
+        `${envConfig.site.serviceUrl}/api/v1/sites?page=${page}&limit=100`,
+        { headers, timeoutMs: 3000 },
+      ).catch(() => null);
+      if (!res?.ok || !res.data) break;
+      const rows = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data.data)
+          ? res.data.data
+          : [];
+      for (const row of rows) {
+        if (row?.id) {
+          items.push({ id: String(row.id), name: String(row.name || row.code || row.id) });
+        }
+      }
+      const rawTotalPages = Number(res.meta?.totalPages ?? res.data?.meta?.totalPages ?? 1);
+      totalPages = Number.isFinite(rawTotalPages) && rawTotalPages > 1 ? rawTotalPages : 1;
+      if (rows.length === 0) break;
+      page++;
+    }
+    return items;
+  }
+
+  private async fetchCameraAndZoneCatalog(
+    siteFilter: { siteId?: string; siteIds?: string[] },
+    callOptions?: ReportingCallOptions,
+  ): Promise<{
+    cameras: Array<{ id: string; siteId: string | null; zoneId: string | null }>;
+    zoneNameMap: Map<string, string>;
+  }> {
+    const headers = this.buildServiceHttpHeaders(callOptions);
+    const cameras: Array<{ id: string; siteId: string | null; zoneId: string | null }> = [];
+    const zoneNameMap = new Map<string, string>();
+    if (!headers["Authorization"]) {
+      return { cameras, zoneNameMap };
+    }
+
+    const fetchCamerasPaged = async () => {
+      let page = 1;
+      let totalPages = 1;
+      const siteSet = siteFilter.siteIds ? new Set(siteFilter.siteIds) : null;
+      while (page <= totalPages && page <= 30) {
+        const qs = new URLSearchParams({ page: String(page), limit: "100" });
+        if (siteFilter.siteId) qs.set("siteId", siteFilter.siteId);
+        const res = await fetchInternalService<any>(
+          `${envConfig.camera.serviceUrl}/api/v1/cameras?${qs.toString()}`,
+          { headers, timeoutMs: 3000 },
+        ).catch(() => null);
+        if (!res?.ok || !res.data) break;
+        const rows = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray(res.data.data)
+            ? res.data.data
+            : [];
+        for (const cam of rows) {
+          if (!cam?.id) continue;
+          const sid = cam.siteId ? String(cam.siteId) : null;
+          if (siteSet && sid && !siteSet.has(sid)) continue;
+          cameras.push({
+            id: String(cam.id),
+            siteId: sid,
+            zoneId: cam.zoneId ? String(cam.zoneId) : null,
+          });
+        }
+        const rawTotalPages = Number(res.meta?.totalPages ?? res.data?.meta?.totalPages ?? 1);
+        totalPages = Number.isFinite(rawTotalPages) && rawTotalPages > 1 ? rawTotalPages : 1;
+        if (rows.length === 0) break;
+        page++;
+      }
+    };
+
+    const fetchZonesPaged = async () => {
+      let page = 1;
+      let totalPages = 1;
+      while (page <= totalPages && page <= 30) {
+        const qs = new URLSearchParams({ page: String(page), limit: "100" });
+        if (siteFilter.siteId) qs.set("siteId", siteFilter.siteId);
+        const res = await fetchInternalService<any>(
+          `${envConfig.site.serviceUrl}/api/v1/zones?${qs.toString()}`,
+          { headers, timeoutMs: 3000 },
+        ).catch(() => null);
+        if (!res?.ok || !res.data) break;
+        const rows = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray(res.data.data)
+            ? res.data.data
+            : [];
+        for (const z of rows) {
+          if (z?.id) {
+            zoneNameMap.set(String(z.id), String(z.name || z.code || z.id));
+          }
+        }
+        const rawTotalPages = Number(res.meta?.totalPages ?? res.data?.meta?.totalPages ?? 1);
+        totalPages = Number.isFinite(rawTotalPages) && rawTotalPages > 1 ? rawTotalPages : 1;
+        if (rows.length === 0) break;
+        page++;
+      }
+    };
+
+    await Promise.all([fetchCamerasPaged(), fetchZonesPaged()]);
+    return { cameras, zoneNameMap };
+  }
+
+  async getSiteBreakdown(
+    filter: DashboardFilterDto,
+    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    callOptions?: ReportingCallOptions,
+  ): Promise<SiteSummaryItemDto[]> {
+    const scopedFilter = this.resolveTenantSiteFilter(filter, user);
+    let targetSiteIds: string[] = [];
+
+    if (scopedFilter.siteId) {
+      targetSiteIds = [scopedFilter.siteId];
+    } else if (scopedFilter.siteIds && scopedFilter.siteIds.length > 0) {
+      targetSiteIds = scopedFilter.siteIds;
+    } else {
+      const catalog = await this.fetchAllSitesCatalog(callOptions);
+      targetSiteIds = catalog.map((s) => s.id);
+    }
+
+    if (targetSiteIds.length === 0) {
+      return [];
+    }
+
+    const results: SiteSummaryItemDto[] = [];
+    const batchSize = 5;
+    for (let i = 0; i < targetSiteIds.length; i += batchSize) {
+      const chunk = targetSiteIds.slice(i, i + batchSize);
+      const batch = await Promise.all(
+        chunk.map(async (siteId) => ({
+          siteId,
+          summary: await this.repository.getIncidentSummary(
+            {
+              siteId,
+              startDate: scopedFilter.startDate,
+              endDate: scopedFilter.endDate,
+            },
+            callOptions,
+          ),
+        })),
+      );
+      results.push(...batch);
+    }
+
+    return results.sort(
+      (a, b) => (b.summary.totalIncidents || 0) - (a.summary.totalIncidents || 0),
+    );
+  }
+
+  async getZoneBreakdown(
+    filter: CameraStatsFilterDto,
+    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    callOptions?: ReportingCallOptions,
+  ): Promise<ZoneStatDto[]> {
+    const scopedFilter = this.resolveTenantSiteFilter(filter, user);
+    const [cameraStats, catalog] = await Promise.all([
+      this.repository.getCameraRankings(
+        { ...scopedFilter, limit: 200 },
+        callOptions,
+      ),
+      this.fetchCameraAndZoneCatalog(scopedFilter, callOptions),
+    ]);
+
+    if (cameraStats.length === 0) {
+      return [];
+    }
+
+    const cameraMetaMap = new Map(
+      catalog.cameras.map((cam) => [cam.id, cam]),
+    );
+    const zoneMap = new Map<
+      string,
+      ZoneStatDto & { cameraIds: Set<string> }
+    >();
+
+    for (const stat of cameraStats) {
+      const meta = cameraMetaMap.get(stat.cameraId);
+      const zoneId = meta?.zoneId ?? null;
+      const siteId = meta?.siteId ?? scopedFilter.siteId ?? null;
+      const key = `${siteId ?? ""}|${zoneId ?? "UNASSIGNED"}`;
+      const zoneName = zoneId
+        ? catalog.zoneNameMap.get(zoneId) || `Khu vực ${zoneId.slice(0, 8)}`
+        : "Chưa phân khu vực";
+
+      const existing = zoneMap.get(key) || {
+        zoneId,
+        zoneName,
+        siteId,
+        cameraCount: 0,
+        totalViolations: 0,
+        confirmedCount: 0,
+        falseAlarmCount: 0,
+        resolvedCount: 0,
+        cameraIds: new Set<string>(),
+      };
+
+      existing.cameraIds.add(stat.cameraId);
+      existing.cameraCount = existing.cameraIds.size;
+      existing.totalViolations += stat.totalViolations;
+      existing.confirmedCount += stat.confirmedCount;
+      existing.falseAlarmCount += stat.falseAlarmCount;
+      existing.resolvedCount += stat.resolvedCount;
+      zoneMap.set(key, existing);
+    }
+
+    const limit = scopedFilter.limit || 20;
+    return Array.from(zoneMap.values())
+      .map(({ cameraIds: _cameraIds, ...zone }) => zone)
+      .sort((a, b) => b.totalViolations - a.totalViolations)
+      .slice(0, limit);
   }
 
   // ── 2. AI Performance Statistics & Telemetry ───────────────────────────────
@@ -1053,18 +1348,18 @@ export class ReportingService {
     },
   ) {
     if (
-      context?.actorRole &&
-      context.actorRole !== ROLES.ADMIN &&
-      context.actorRole !== "ADMIN"
+      context?.actorRole !== ROLES.ADMIN &&
+      context?.actorRole !== "ADMIN"
     ) {
       this.assertSiteAccess(dto.siteId, {
-        role: context.actorRole,
-        siteIds: context.actorSiteIds,
-        siteId: context.actorSiteId,
+        role: context?.actorRole,
+        siteIds: context?.actorSiteIds,
+        siteId: context?.actorSiteId,
       });
     }
 
-    const statDate = new Date(dto.statDate);
+    const statDate =
+      this.resolveStatDateFromRaw(dto.statDate) || new Date(dto.statDate);
 
     // SEC-07: Đảm bảo không ghi đè dữ liệu bằng số 0 nếu bản ghi đã tồn tại và có số liệu
     const existing = await this.repository.findIncidentStatistic(
@@ -1098,68 +1393,94 @@ export class ReportingService {
       typeof (this.repository as any).fetchServerSideAnalyticsFromIncidentService ===
       "function"
     ) {
-      const analytics = await (this.repository as any)
-        .fetchServerSideAnalyticsFromIncidentService(
-          {
-            siteId: dto.siteId,
-            startDate: dto.statDate,
-            endDate: dto.statDate,
-          },
-          context?.callOptions,
-        )
-        .catch(() => null);
-
-      if (analytics && typeof analytics.totalIncidents === "number") {
-        totalIncidents = analytics.totalIncidents;
-        openIncidents = analytics.openIncidents ?? 0;
-        resolvedIncidents = analytics.resolvedIncidents ?? 0;
-        falseAlarms = analytics.falseAlarms ?? 0;
-        trueViolations = analytics.trueViolations ?? 0;
-        if (Array.isArray(analytics.dailyRollupRows)) {
-          dailyRollupRows = analytics.dailyRollupRows;
-        }
-      }
-    }
-
-    const incidentStat = await this.repository.upsertIncidentStatistic({
-      siteId: dto.siteId,
-      statDate,
-      totalIncidents,
-      openIncidents,
-      resolvedIncidents,
-      falseAlarms,
-      trueViolations,
-    });
-
-    if (typeof (this.repository as any).upsertReportStatistic === "function") {
-      if (dailyRollupRows.length > 0) {
-        for (const row of dailyRollupRows) {
-          await this.repository.upsertReportStatistic({
-            siteId: dto.siteId,
-            cameraId: row.cameraId ?? null,
-            violationType: row.violationType,
-            severity: row.severity || "MEDIUM",
-            statDate,
-            totalCount: row.totalCount,
-            confirmedCount: row.confirmedCount ?? 0,
-            resolvedCount: row.resolvedCount ?? 0,
-            falseAlarmCount: row.falseAlarmCount ?? 0,
-          });
-        }
-      } else {
-        await this.repository.upsertReportStatistic({
+      const analytics = await (this.repository as any).fetchServerSideAnalyticsFromIncidentService(
+        {
           siteId: dto.siteId,
-          cameraId: null,
-          violationType: "TOTAL_AGGREGATED",
-          severity: "NORMAL",
-          statDate,
-          totalCount: 0,
-          confirmedCount: 0,
-          resolvedCount: 0,
-          falseAlarmCount: 0,
-        });
+          startDate: dto.statDate,
+          endDate: dto.statDate,
+        },
+        context?.callOptions,
+      );
+
+      if (!analytics || typeof analytics.totalIncidents !== "number") {
+        throw new AppError(
+          "Không thể lấy số liệu tổng hợp từ dịch vụ sự cố để chốt dữ liệu ngày",
+          502,
+          ERROR_CODE.BAD_GATEWAY,
+        );
+      }
+
+      totalIncidents = analytics.totalIncidents;
+      openIncidents = analytics.openIncidents ?? 0;
+      resolvedIncidents = analytics.resolvedIncidents ?? 0;
+      falseAlarms = analytics.falseAlarms ?? 0;
+      trueViolations = analytics.trueViolations ?? 0;
+      if (Array.isArray(analytics.dailyRollupRows)) {
+        dailyRollupRows = analytics.dailyRollupRows;
       }
     }
+
+    const persistRollups = async (txClient?: any) => {
+      const incStat = await (this.repository as any).upsertIncidentStatistic(
+        {
+          siteId: dto.siteId,
+          statDate,
+          totalIncidents,
+          openIncidents,
+          resolvedIncidents,
+          falseAlarms,
+          trueViolations,
+        },
+        txClient,
+      );
+
+      if (typeof (this.repository as any).upsertReportStatistic === "function") {
+        if (dailyRollupRows.length > 0) {
+          for (const row of dailyRollupRows) {
+            await (this.repository as any).upsertReportStatistic(
+              {
+                siteId: dto.siteId,
+                cameraId: row.cameraId ?? null,
+                violationType: row.violationType,
+                severity: row.severity || "MEDIUM",
+                statDate,
+                totalCount: row.totalCount,
+                confirmedCount: row.confirmedCount ?? 0,
+                resolvedCount: row.resolvedCount ?? 0,
+                falseAlarmCount: row.falseAlarmCount ?? 0,
+              },
+              txClient,
+            );
+          }
+        } else if (totalIncidents === 0) {
+          await (this.repository as any).upsertReportStatistic(
+            {
+              siteId: dto.siteId,
+              cameraId: null,
+              violationType: "TOTAL_AGGREGATED",
+              severity: "NORMAL",
+              statDate,
+              totalCount: 0,
+              confirmedCount: 0,
+              resolvedCount: 0,
+              falseAlarmCount: 0,
+            },
+            txClient,
+          );
+        }
+      }
+
+      return incStat;
+    };
+
+    const incidentStat =
+      this.repository instanceof ReportingRepository &&
+      typeof (reportingPrisma as any)?.$transaction === "function"
+        ? await (reportingPrisma as any).$transaction(
+            async (tx: any) => persistRollups(tx),
+            DEFAULT_REPORTING_TRANSACTION_OPTIONS,
+          )
+        : await persistRollups();
 
     await this.logAudit({
       actorId: context?.actorId,
@@ -1190,10 +1511,8 @@ export class ReportingService {
     confirmedCount?: number;
     resolvedCount?: number;
   }): Promise<void> {
-    const rawDate = data.statDate ? new Date(data.statDate) : new Date();
-    const statDate = new Date(
-      Date.UTC(rawDate.getUTCFullYear(), rawDate.getUTCMonth(), rawDate.getUTCDate()),
-    );
+    const statDate =
+      this.resolveStatDateFromRaw(data.statDate ?? new Date()) || new Date();
     await this.repository.upsertReportStatistic({
       siteId: data.siteId,
       cameraId: data.cameraId ?? null,
@@ -1211,10 +1530,10 @@ export class ReportingService {
     const payload = event?.payload || event;
     const siteId = payload.site?.id || payload.siteId;
     const cameraId = payload.camera?.id || payload.cameraId;
-    const rawDate = payload.timestamp ? new Date(payload.timestamp) : new Date();
-    const statDate = new Date(
-      Date.UTC(rawDate.getUTCFullYear(), rawDate.getUTCMonth(), rawDate.getUTCDate()),
-    );
+    const statDate =
+      this.resolveStatDateFromRaw(
+        payload.timestamp ?? payload.detectedAt ?? new Date(),
+      ) || new Date();
     const violations = payload.violations || [
       {
         violationType: payload.violationType || VIOLATION_TYPE.NO_HELMET,
@@ -1267,6 +1586,13 @@ export class ReportingService {
   }): Promise<{ ingested: boolean; reason?: string }> {
     const eventType = String(event?.eventType || "").trim();
     const payload = event?.payload || {};
+    const eventId =
+      typeof payload.eventId === "string" && payload.eventId.trim().length > 0
+        ? payload.eventId.trim()
+        : undefined;
+    if (this.isDuplicateLifecycleEvent(eventId)) {
+      return { ingested: false, reason: "DUPLICATE_EVENT" };
+    }
     const siteId =
       typeof payload.siteId === "string"
         ? payload.siteId.trim()
@@ -1357,7 +1683,12 @@ export class ReportingService {
         nextStatus === INCIDENT_STATUS.CONFIRMED &&
         prevStatus !== INCIDENT_STATUS.CONFIRMED
           ? 1
-          : 0;
+          : prevStatus === INCIDENT_STATUS.CONFIRMED &&
+              (nextStatus === INCIDENT_STATUS.RESOLVED ||
+                nextStatus === INCIDENT_STATUS.DISMISSED ||
+                nextStatus === INCIDENT_STATUS.CLOSED)
+            ? -1
+            : 0;
       const falseAlarmCount =
         nextStatus === INCIDENT_STATUS.DISMISSED &&
         prevStatus !== INCIDENT_STATUS.DISMISSED
@@ -1456,6 +1787,35 @@ export class ReportingService {
     return created;
   }
 
+  async updateReportTemplate(
+    id: string,
+    dto: UpdateReportTemplateDto,
+    context?: { actorId?: string; ipAddress?: string; userAgent?: string },
+  ): Promise<ReportTemplateDto> {
+    const existing = await this.repository.findReportTemplateById(id);
+    if (!existing) {
+      throw new AppError(
+        "Report template not found",
+        404,
+        ERROR_CODE.REPORT_TEMPLATE_NOT_FOUND,
+      );
+    }
+
+    const updated = await this.repository.updateReportTemplate(id, dto);
+
+    await this.logAudit({
+      actorId: context?.actorId,
+      action: AUDIT_ACTION.UPDATE_REPORT_TEMPLATE,
+      targetType: AUDIT_TARGET_TYPE.REPORT_TEMPLATE,
+      targetId: id,
+      details: { code: updated.code, changes: dto },
+      ipAddress: context?.ipAddress,
+      userAgent: context?.userAgent,
+    });
+
+    return updated;
+  }
+
   async deleteReportTemplate(
     id: string,
     context?: { actorId?: string; ipAddress?: string; userAgent?: string },
@@ -1466,6 +1826,14 @@ export class ReportingService {
         "Report template not found",
         404,
         ERROR_CODE.REPORT_TEMPLATE_NOT_FOUND,
+      );
+    }
+
+    if (DEFAULT_REPORT_TEMPLATE_CODES.has(template.code)) {
+      throw new AppError(
+        "Không thể xóa mẫu báo cáo mặc định của hệ thống. Vui lòng chuyển sang trạng thái tạm ngưng (INACTIVE).",
+        400,
+        ERROR_CODE.VALIDATION_ERROR,
       );
     }
 
@@ -1485,6 +1853,76 @@ export class ReportingService {
 
   // ── 5. Report Generation & Export ──────────────────────────────────────────
 
+  private async buildReportSnapshotData(
+    report: ReportGenerationDto,
+    callOptions?: ReportingCallOptions,
+    user?: { role?: string; siteIds?: string[]; siteId?: string },
+  ): Promise<AggregatedReportDataDto> {
+    if (typeof this.repository.getAggregatedReportData !== "function") {
+      throw new AppError(
+        "Không thể tổng hợp dữ liệu báo cáo tại thời điểm này",
+        502,
+        ERROR_CODE.BAD_GATEWAY,
+      );
+    }
+
+    const startDate = String(report.periodStart).slice(0, 10);
+    const endDate = String(report.periodEnd).slice(0, 10);
+
+    const enrichedOptions: ReportingCallOptions = { ...callOptions };
+
+    if (report.siteId) {
+      if (!enrichedOptions.siteCameraIds) {
+        const siteCams = await this.fetchSiteCameraIds(
+          report.siteId,
+          callOptions,
+        ).catch(() => []);
+        if (siteCams.length > 0) {
+          enrichedOptions.siteCameraIds = siteCams;
+        }
+      }
+      if (enrichedOptions.siteName === undefined && callOptions?.authHeader) {
+        const sites = await this.fetchAllSitesCatalog(callOptions).catch(() => []);
+        const matched = sites.find((s) => s.id === report.siteId);
+        enrichedOptions.siteName = matched ? matched.name : null;
+      }
+    } else {
+      enrichedOptions.siteName = "Tất cả công trường";
+    }
+
+    if (!enrichedOptions.zoneRankings && user) {
+      const zones = await this.getZoneBreakdown(
+        {
+          ...(report.siteId ? { siteId: report.siteId } : {}),
+          startDate,
+          endDate,
+          limit: 20,
+        },
+        user,
+        callOptions,
+      ).catch(() => []);
+      if (zones.length > 0) {
+        enrichedOptions.zoneRankings = zones;
+      }
+    }
+
+    try {
+      return await this.repository.getAggregatedReportData(
+        report,
+        enrichedOptions,
+      );
+    } catch (err: any) {
+      if (err instanceof AppError) {
+        throw err;
+      }
+      throw new AppError(
+        `Không thể tổng hợp dữ liệu báo cáo: ${err?.message || "Lỗi dịch vụ nội bộ"}`,
+        502,
+        ERROR_CODE.BAD_GATEWAY,
+      );
+    }
+  }
+
   async generateReport(
     dto: GenerateReportDto,
     context?: {
@@ -1494,17 +1932,24 @@ export class ReportingService {
       actorSiteId?: string;
       ipAddress?: string;
       userAgent?: string;
+      callOptions?: ReportingCallOptions;
     },
   ): Promise<ReportGenerationDto> {
-    if (
-      context?.actorRole &&
-      context.actorRole !== ROLES.ADMIN &&
-      context.actorRole !== "ADMIN"
-    ) {
+    const isAdmin =
+      context?.actorRole === ROLES.ADMIN || context?.actorRole === "ADMIN";
+    if (!dto.siteId) {
+      if (!isAdmin) {
+        throw new AppError(
+          "Chỉ quản trị viên hệ thống mới có quyền xuất báo cáo toàn hệ thống",
+          403,
+          ERROR_CODE.FORBIDDEN,
+        );
+      }
+    } else if (!isAdmin) {
       this.assertSiteAccess(dto.siteId, {
-        role: context.actorRole,
-        siteIds: context.actorSiteIds,
-        siteId: context.actorSiteId,
+        role: context?.actorRole,
+        siteIds: context?.actorSiteIds,
+        siteId: context?.actorSiteId,
       });
     }
 
@@ -1529,11 +1974,51 @@ export class ReportingService {
     }
 
     const actorId = context?.actorId || "00000000-0000-0000-0000-000000000000";
+
+    let snapshotData: AggregatedReportDataDto | undefined;
+    if (typeof this.repository.getAggregatedReportData === "function") {
+      const previewReport: ReportGenerationDto = {
+        id: "00000000-0000-0000-0000-000000000000",
+        templateId: template.id,
+        siteId: dto.siteId ?? null,
+        reportType: dto.reportType,
+        periodStart: dto.periodStart,
+        periodEnd: dto.periodEnd,
+        generatedBy: actorId,
+        status: "PROCESSING",
+        generatedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        template,
+      };
+      snapshotData = await this.buildReportSnapshotData(
+        previewReport,
+        context?.callOptions,
+        {
+          role: context?.actorRole,
+          siteIds: context?.actorSiteIds,
+          siteId: context?.actorSiteId,
+        },
+      );
+    }
+
     const generated = await this.repository.createReportGeneration(
       dto,
       actorId,
       template.fileType,
+      snapshotData,
     );
+
+    if (snapshotData) {
+      snapshotData.reportId = generated.id;
+      if (
+        typeof (this.repository as any).updateReportGenerationSnapshot ===
+        "function"
+      ) {
+        await (this.repository as any)
+          .updateReportGenerationSnapshot(generated.id, snapshotData)
+          .catch(() => {});
+      }
+    }
 
     await this.logAudit({
       actorId: context?.actorId,
@@ -1542,7 +2027,7 @@ export class ReportingService {
       targetId: generated.id,
       details: {
         reportType: dto.reportType,
-        siteId: dto.siteId,
+        siteId: dto.siteId ?? null,
         period: `${dto.periodStart} to ${dto.periodEnd}`,
       },
       ipAddress: context?.ipAddress,
@@ -1574,6 +2059,14 @@ export class ReportingService {
       return;
     }
 
+    if (!report.siteId) {
+      throw new AppError(
+        "Bạn không có quyền truy cập báo cáo toàn hệ thống",
+        403,
+        ERROR_CODE.FORBIDDEN,
+      );
+    }
+
     const permittedSites = Array.isArray(userSiteIds)
       ? Array.from(
           new Set(
@@ -1600,7 +2093,15 @@ export class ReportingService {
     const scopedQuery: ReportHistoryQueryDto = { ...query };
     delete scopedQuery.siteIds;
 
-    if (user && user.role !== ROLES.ADMIN && user.role !== "ADMIN") {
+    if (!user || !user.role) {
+      throw new AppError(
+        "Bạn không có quyền xem lịch sử báo cáo của cơ sở này",
+        403,
+        ERROR_CODE.FORBIDDEN,
+      );
+    }
+
+    if (user.role !== ROLES.ADMIN && user.role !== "ADMIN") {
       const permittedSites = this.getPermittedSites(user);
       if (permittedSites.length === 0) {
         throw new AppError(
@@ -1621,6 +2122,45 @@ export class ReportingService {
       }
     }
     return this.repository.findReportGenerations(scopedQuery);
+  }
+
+  async getReportHistoryCounts(
+    query: ReportHistoryCountsQueryDto,
+    user?: { role?: string; siteIds?: string[]; siteId?: string },
+  ): Promise<ReportHistoryCountsDto> {
+    const scopedQuery: ReportHistoryCountsQueryDto = { ...query };
+    delete scopedQuery.siteIds;
+
+    if (!user || !user.role) {
+      throw new AppError(
+        "Bạn không có quyền xem lịch sử báo cáo của cơ sở này",
+        403,
+        ERROR_CODE.FORBIDDEN,
+      );
+    }
+
+    if (user.role !== ROLES.ADMIN && user.role !== "ADMIN") {
+      const permittedSites = this.getPermittedSites(user);
+      if (permittedSites.length === 0) {
+        throw new AppError(
+          "Bạn không có quyền xem lịch sử báo cáo của cơ sở này",
+          403,
+          ERROR_CODE.FORBIDDEN,
+        );
+      }
+      if (scopedQuery.siteId && !permittedSites.includes(scopedQuery.siteId)) {
+        throw new AppError(
+          "Bạn không có quyền xem lịch sử báo cáo của cơ sở này",
+          403,
+          ERROR_CODE.FORBIDDEN,
+        );
+      }
+      if (!scopedQuery.siteId) {
+        scopedQuery.siteIds = permittedSites;
+      }
+    }
+
+    return this.repository.findReportHistoryCounts(scopedQuery);
   }
 
   async getReportGenerationDownload(
@@ -1654,6 +2194,79 @@ export class ReportingService {
     };
   }
 
+  async getReportGenerationSnapshot(
+    id: string,
+    userId?: string,
+    userRole?: string,
+    callOptions?: ReportingCallOptions,
+    userSiteIds?: string[],
+  ): Promise<AggregatedReportDataDto> {
+    const report = await this.repository.findReportGenerationById(id);
+    if (!report) {
+      throw new AppError(
+        "Report generation not found",
+        404,
+        ERROR_CODE.REPORT_GENERATION_NOT_FOUND,
+      );
+    }
+
+    this.assertCanAccessReportGeneration(report, userId, userRole, userSiteIds);
+
+    const persistedSnapshot =
+      typeof (this.repository as any).findReportGenerationSnapshotById ===
+      "function"
+        ? await (this.repository as any).findReportGenerationSnapshotById(
+            report.id,
+          )
+        : null;
+
+    if (persistedSnapshot) {
+      return {
+        ...persistedSnapshot,
+        reportId: persistedSnapshot.reportId || report.id,
+      };
+    }
+
+    if (typeof this.repository.getAggregatedReportData !== "function") {
+      return {
+        reportId: report.id,
+        reportType: report.reportType,
+        templateCode: report.template?.code,
+        templateName: report.template?.name,
+        siteId: report.siteId ?? null,
+        periodStart: String(report.periodStart).slice(0, 10),
+        periodEnd: String(report.periodEnd).slice(0, 10),
+        generatedBy: report.generatedBy,
+        generatedAt: String(report.generatedAt),
+        summary: {
+          totalIncidents: 0,
+          openIncidents: 0,
+          resolvedIncidents: 0,
+          trueViolations: 0,
+          falseAlarms: 0,
+          falseAlarmRate: 0,
+          complianceRate: 100,
+          meanTimeToResolveHours: 0,
+          severityBreakdown: {
+            CRITICAL: { count: 0, resolved: 0, targetSlaMinutes: 15, actualMttrMinutes: 0 },
+            HIGH: { count: 0, resolved: 0, targetSlaMinutes: 30, actualMttrMinutes: 0 },
+            MEDIUM: { count: 0, resolved: 0, targetSlaMinutes: 60, actualMttrMinutes: 0 },
+            LOW: { count: 0, resolved: 0, targetSlaMinutes: 120, actualMttrMinutes: 0 },
+          },
+        },
+        violationsBreakdown: [],
+        cameraRankings: [],
+        zoneRankings: [],
+        trends: [],
+      };
+    }
+
+    return this.buildReportSnapshotData(report, callOptions, {
+      role: userRole,
+      siteIds: userSiteIds,
+    });
+  }
+
   async getReportGenerationContent(
     id: string,
     userId?: string,
@@ -1678,51 +2291,66 @@ export class ReportingService {
       report.fileName,
     );
 
-    let aggregated: AggregatedReportDataDto | null = null;
-    if (typeof this.repository.getAggregatedReportData === "function") {
+    const persistedSnapshot =
+      typeof (this.repository as any).findReportGenerationSnapshotById ===
+      "function"
+        ? await (this.repository as any).findReportGenerationSnapshotById(
+            report.id,
+          )
+        : null;
+
+    let data: AggregatedReportDataDto;
+    if (persistedSnapshot) {
+      data = {
+        ...persistedSnapshot,
+        reportId: persistedSnapshot.reportId || report.id,
+      };
+    } else if (typeof this.repository.getAggregatedReportData === "function") {
       try {
-        aggregated = await this.repository.getAggregatedReportData(
+        data = await this.repository.getAggregatedReportData(
           report,
           callOptions,
         );
       } catch (err: any) {
-        console.warn(
-          `[Reporting Service] Could not fetch aggregated report data: ${err?.message}`,
+        if (err instanceof AppError) throw err;
+        throw new AppError(
+          `Không thể tổng hợp dữ liệu báo cáo: ${err?.message || "Lỗi dịch vụ nội bộ"}`,
+          502,
+          ERROR_CODE.BAD_GATEWAY,
         );
-        aggregated = null;
       }
-    }
-
-    const data: AggregatedReportDataDto = aggregated || {
-      reportId: report.id,
-      reportType: report.reportType,
-      templateCode: report.template?.code,
-      templateName: report.template?.name,
-      siteId: report.siteId,
-      periodStart: String(report.periodStart).slice(0, 10),
-      periodEnd: String(report.periodEnd).slice(0, 10),
-      generatedBy: report.generatedBy,
-      generatedAt: String(report.generatedAt),
-      summary: {
-        totalIncidents: 0,
-        openIncidents: 0,
-        resolvedIncidents: 0,
-        trueViolations: 0,
-        falseAlarms: 0,
-        falseAlarmRate: 0,
-        complianceRate: 100,
-        meanTimeToResolveHours: 0,
-        severityBreakdown: {
-          CRITICAL: { count: 0, resolved: 0, targetSlaMinutes: 15, actualMttrMinutes: 0 },
-          HIGH: { count: 0, resolved: 0, targetSlaMinutes: 30, actualMttrMinutes: 0 },
-          MEDIUM: { count: 0, resolved: 0, targetSlaMinutes: 60, actualMttrMinutes: 0 },
-          LOW: { count: 0, resolved: 0, targetSlaMinutes: 120, actualMttrMinutes: 0 },
+    } else {
+      data = {
+        reportId: report.id,
+        reportType: report.reportType,
+        templateCode: report.template?.code,
+        templateName: report.template?.name,
+        siteId: report.siteId ?? null,
+        periodStart: String(report.periodStart).slice(0, 10),
+        periodEnd: String(report.periodEnd).slice(0, 10),
+        generatedBy: report.generatedBy,
+        generatedAt: String(report.generatedAt),
+        summary: {
+          totalIncidents: 0,
+          openIncidents: 0,
+          resolvedIncidents: 0,
+          trueViolations: 0,
+          falseAlarms: 0,
+          falseAlarmRate: 0,
+          complianceRate: 100,
+          meanTimeToResolveHours: 0,
+          severityBreakdown: {
+            CRITICAL: { count: 0, resolved: 0, targetSlaMinutes: 15, actualMttrMinutes: 0 },
+            HIGH: { count: 0, resolved: 0, targetSlaMinutes: 30, actualMttrMinutes: 0 },
+            MEDIUM: { count: 0, resolved: 0, targetSlaMinutes: 60, actualMttrMinutes: 0 },
+            LOW: { count: 0, resolved: 0, targetSlaMinutes: 120, actualMttrMinutes: 0 },
+          },
         },
-      },
-      violationsBreakdown: [],
-      cameraRankings: [],
-      trends: [],
-    };
+        violationsBreakdown: [],
+        cameraRankings: [],
+        trends: [],
+      };
+    }
 
     let reportContent: string | Buffer;
     if (extension === "xlsx") {
@@ -1732,16 +2360,18 @@ export class ReportingService {
     } else if (extension === "json") {
       reportContent = JSON.stringify(
         {
-          reportId: report.id,
-          reportType: report.reportType,
-          siteId: report.siteId,
-          periodStart: report.periodStart,
-          periodEnd: report.periodEnd,
-          generatedBy: report.generatedBy,
-          generatedAt: report.generatedAt,
+          reportId: data.reportId,
+          reportType: data.reportType,
+          siteId: data.siteId,
+          siteName: data.siteName ?? null,
+          periodStart: data.periodStart,
+          periodEnd: data.periodEnd,
+          generatedBy: data.generatedBy,
+          generatedAt: data.generatedAt,
           summary: data.summary,
           violationsBreakdown: data.violationsBreakdown,
           cameraRankings: data.cameraRankings,
+          zoneRankings: data.zoneRankings ?? [],
           trends: data.trends,
           aiPerformance: data.aiPerformance,
         },

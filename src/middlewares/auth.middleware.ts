@@ -87,6 +87,12 @@ export async function authMiddleware(
           algorithms: [JWT_ALGORITHM.RS256],
         });
       } catch (verifyErr) {
+        if (
+          verifyErr instanceof jwt.TokenExpiredError ||
+          verifyErr instanceof jwt.NotBeforeError
+        ) {
+          throw verifyErr;
+        }
         if (kidStr && jwksUri) {
           const refreshedKey = await defaultJwksResolver.resolveKey(
             jwksUri,

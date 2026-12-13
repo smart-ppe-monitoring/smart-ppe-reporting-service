@@ -16,6 +16,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN pnpm exec prisma generate
 RUN pnpm build
+RUN pnpm prune --prod
 
 # ── Stage 3: runner ──
 FROM node:22-alpine AS runner
@@ -30,5 +31,7 @@ COPY package.json ./
 USER node
 
 EXPOSE 8894
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=30s \
+  CMD node -e "fetch('http://127.0.0.1:8894/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "dist/server.js"]

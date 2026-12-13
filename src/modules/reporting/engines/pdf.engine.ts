@@ -7,7 +7,10 @@ import { AggregatedReportDataDto } from "../reporting.dto";
 /**
  * Trợ lý tìm kiếm đường dẫn Font Roboto Unicode
  */
-function resolveRobotoFonts(): Record<string, { normal: string; bold: string; italics: string; bolditalics: string }> {
+function resolveRobotoFonts(): {
+  fonts: Record<string, { normal: string; bold: string; italics: string; bolditalics: string }>;
+  fontsDir: string | null;
+} {
   const candidateDirs = [
     path.join(__dirname, "../../../assets/fonts"),
     path.join(__dirname, "../../assets/fonts"),
@@ -18,18 +21,22 @@ function resolveRobotoFonts(): Record<string, { normal: string; bold: string; it
   ];
 
   for (const dir of candidateDirs) {
-    const regular = path.join(dir, "Roboto-Regular.ttf");
-    const medium = path.join(dir, "Roboto-Medium.ttf");
-    const italic = path.join(dir, "Roboto-Italic.ttf");
-    const mediumItalic = path.join(dir, "Roboto-MediumItalic.ttf");
+    const resolvedDir = path.resolve(dir);
+    const regular = path.join(resolvedDir, "Roboto-Regular.ttf");
+    const medium = path.join(resolvedDir, "Roboto-Medium.ttf");
+    const italic = path.join(resolvedDir, "Roboto-Italic.ttf");
+    const mediumItalic = path.join(resolvedDir, "Roboto-MediumItalic.ttf");
 
     if (fs.existsSync(regular)) {
       return {
-        Roboto: {
-          normal: regular,
-          bold: fs.existsSync(medium) ? medium : regular,
-          italics: fs.existsSync(italic) ? italic : regular,
-          bolditalics: fs.existsSync(mediumItalic) ? mediumItalic : regular,
+        fontsDir: resolvedDir,
+        fonts: {
+          Roboto: {
+            normal: regular,
+            bold: fs.existsSync(medium) ? medium : regular,
+            italics: fs.existsSync(italic) ? italic : regular,
+            bolditalics: fs.existsSync(mediumItalic) ? mediumItalic : regular,
+          },
         },
       };
     }
@@ -37,11 +44,14 @@ function resolveRobotoFonts(): Record<string, { normal: string; bold: string; it
 
   // Fallback chuẩn nếu không tìm thấy đĩa
   return {
-    Roboto: {
-      normal: "Helvetica",
-      bold: "Helvetica-Bold",
-      italics: "Helvetica-Oblique",
-      bolditalics: "Helvetica-BoldOblique",
+    fontsDir: null,
+    fonts: {
+      Roboto: {
+        normal: "Helvetica",
+        bold: "Helvetica-Bold",
+        italics: "Helvetica-Oblique",
+        bolditalics: "Helvetica-BoldOblique",
+      },
     },
   };
 }
@@ -51,16 +61,20 @@ export class PdfReportEngine {
 
   private static ensureInitialized(): void {
     if (this.isInitialized) return;
-    const fonts = resolveRobotoFonts();
+    const { fonts, fontsDir } = resolveRobotoFonts();
     pdfmake.setFonts(fonts);
 
     // SEC: Chặn mọi kết nối tải URL từ xa để triệt tiêu nguy cơ SSRF trong engine PDF
     if (typeof (pdfmake as any).setUrlAccessPolicy === "function") {
       (pdfmake as any).setUrlAccessPolicy(() => false);
     }
-    // Cho phép đọc file hệ thống nội bộ để nạp fonts
+    // Chỉ cho phép đọc tệp font nằm trong thư mục fonts đã xác định
     if (typeof (pdfmake as any).setLocalAccessPolicy === "function") {
-      (pdfmake as any).setLocalAccessPolicy(() => true);
+      (pdfmake as any).setLocalAccessPolicy((filePath: string) => {
+        if (!fontsDir || typeof filePath !== "string") return false;
+        const resolved = path.resolve(filePath);
+        return resolved.startsWith(fontsDir + path.sep) || resolved === fontsDir;
+      });
     }
 
     this.isInitialized = true;
@@ -159,6 +173,94 @@ export class PdfReportEngine {
       });
     }
 
+    const siteDisplay = data.siteName || data.siteId || "Tất cả công trường";
+    const resolutionPct =
+      data.summary.trueViolations > 0
+        ? `${Number(((data.summary.resolvedIncidents / data.summary.trueViolations) * 100).toFixed(1))}%`
+        : "—";
+
+    const slaRows: TableCell[][] = [
+      [
+        { text: "Mức độ", style: "tableHeader", alignment: "center" },
+        { text: "Số sự cố", style: "tableHeader", alignment: "right" },
+        { text: "Đã xử lý", style: "tableHeader", alignment: "right" },
+        { text: "Mục tiêu SLA", style: "tableHeader", alignment: "right" },
+        { text: "MTTR thực tế", style: "tableHeader", alignment: "right" },
+        { text: "Đánh giá SLA", style: "tableHeader", alignment: "center" },
+      ],
+    ];
+    if (data.summary.severityBreakdown) {
+      for (const lvl of ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const) {
+        const item = data.summary.severityBreakdown[lvl];
+        if (!item) continue;
+        const statusText =
+          item.resolved === 0
+            ? "Chưa có dữ liệu"
+            : item.actualMttrMinutes <= item.targetSlaMinutes
+              ? "Đạt SLA"
+              : "Vượt SLA";
+        slaRows.push([
+          { text: lvl, alignment: "center", bold: true },
+          { text: String(item.count), alignment: "right" },
+          { text: String(item.resolved), alignment: "right" },
+          { text: `${item.targetSlaMinutes} phút`, alignment: "right" },
+          { text: `${item.actualMttrMinutes} phút`, alignment: "right" },
+          {
+            text: statusText,
+            alignment: "center",
+            bold: true,
+            color:
+              statusText === "Đạt SLA"
+                ? "#2E7D32"
+                : statusText === "Vượt SLA"
+                  ? "#C62828"
+                  : "#666666",
+          },
+        ]);
+      }
+    }
+
+    const zoneContent: any[] = [];
+    if (data.zoneRankings && data.zoneRankings.length > 0) {
+      const zoneRows: TableCell[][] = [
+        [
+          { text: "STT", style: "tableHeader", alignment: "center" },
+          { text: "Khu vực", style: "tableHeader" },
+          { text: "Camera", style: "tableHeader", alignment: "right" },
+          { text: "Tổng sự cố", style: "tableHeader", alignment: "right" },
+          { text: "Đã khắc phục", style: "tableHeader", alignment: "right" },
+        ],
+        ...data.zoneRankings.slice(0, 8).map((z, idx): TableCell[] => [
+          { text: String(idx + 1), alignment: "center" },
+          { text: z.zoneName },
+          { text: String(z.cameraCount), alignment: "right" },
+          { text: String(z.totalViolations), alignment: "right", bold: true },
+          { text: String(z.resolvedCount), alignment: "right" },
+        ]),
+      ];
+      zoneContent.push(
+        { text: "IV. PHÂN BỔ VI PHẠM THEO KHU VỰC LÀM VIỆC", style: "sectionTitle" },
+        {
+          table: {
+            headerRows: 1,
+            widths: [30, "*", 55, 70, 75],
+            body: zoneRows,
+          },
+          layout: {
+            fillColor: (rowIndex: number) => {
+              if (rowIndex === 0) return "#1F4E79";
+              return rowIndex % 2 === 0 ? "#F9FBFD" : null;
+            },
+            hLineWidth: () => 0.5,
+            vLineWidth: () => 0.5,
+            hLineColor: () => "#D9D9D9",
+            vLineColor: () => "#D9D9D9",
+          },
+          margin: [0, 5, 0, 18],
+        },
+      );
+    }
+
     const docDefinition: TDocumentDefinitions = {
       pageSize: "A4",
       pageOrientation: "portrait",
@@ -236,7 +338,7 @@ export class PdfReportEngine {
             body: [
               [
                 { text: "Cơ sở / Công trường:", bold: true, fillColor: "#F2F4F8" },
-                { text: data.siteId },
+                { text: siteDisplay },
               ],
               [
                 { text: "Thời gian giám sát:", bold: true, fillColor: "#F2F4F8" },
@@ -269,27 +371,27 @@ export class PdfReportEngine {
               [
                 {
                   stack: [
-                    { text: "TỶ LỆ TUÂN THỦ HSE", fontSize: 8, bold: true, color: "#1F4E79" },
-                    { text: `${data.summary.complianceRate}%`, fontSize: 18, bold: true, color: "#2E7D32" },
-                    { text: "Mục tiêu an toàn >= 95%", fontSize: 7, color: "#777777" },
+                    { text: "TỶ LỆ KHẮC PHỤC", fontSize: 8, bold: true, color: "#1F4E79" },
+                    { text: resolutionPct, fontSize: 18, bold: true, color: "#2E7D32" },
+                    { text: `Đã xử lý ${data.summary.resolvedIncidents}/${data.summary.trueViolations} • Tuân thủ ${data.summary.complianceRate}%`, fontSize: 7, color: "#666666" },
                   ],
                   alignment: "center",
                   fillColor: "#F1F8E9",
                 },
                 {
                   stack: [
-                    { text: "TỔNG SỐ VI PHẠM THỰC TẾ", fontSize: 8, bold: true, color: "#1F4E79" },
-                    { text: String(data.summary.trueViolations), fontSize: 18, bold: true, color: "#C62828" },
-                    { text: `Tổng sự cố: ${data.summary.totalIncidents}`, fontSize: 7, color: "#777777" },
+                    { text: "TỔNG SỐ SỰ CỐ", fontSize: 8, bold: true, color: "#1F4E79" },
+                    { text: String(data.summary.totalIncidents), fontSize: 18, bold: true, color: "#C62828" },
+                    { text: `Vi phạm thực: ${data.summary.trueViolations} • Chờ: ${data.summary.openIncidents}`, fontSize: 7, color: "#666666" },
                   ],
                   alignment: "center",
                   fillColor: "#FFEBEE",
                 },
                 {
                   stack: [
-                    { text: "CẢNH BÁO SAI (AI)", fontSize: 8, bold: true, color: "#1F4E79" },
-                    { text: `${data.summary.falseAlarmRate}%`, fontSize: 18, bold: true, color: "#E65100" },
-                    { text: `${data.summary.falseAlarms} lần báo sai`, fontSize: 7, color: "#777777" },
+                    { text: "MTTR & CẢNH BÁO SAI", fontSize: 8, bold: true, color: "#1F4E79" },
+                    { text: `${data.summary.meanTimeToResolveHours}h`, fontSize: 18, bold: true, color: "#E65100" },
+                    { text: `Báo sai: ${data.summary.falseAlarms} (${data.summary.falseAlarmRate}%)`, fontSize: 7, color: "#666666" },
                   ],
                   alignment: "center",
                   fillColor: "#FFF3E0",
@@ -303,8 +405,31 @@ export class PdfReportEngine {
             hLineColor: () => "#E0E0E0",
             vLineColor: () => "#E0E0E0",
           },
-          margin: [0, 5, 0, 15],
+          margin: [0, 5, 0, 12],
         },
+
+        ...(slaRows.length > 1
+          ? [
+              {
+                table: {
+                  headerRows: 1,
+                  widths: [65, 55, 55, 70, 75, "*"] as any,
+                  body: slaRows,
+                },
+                layout: {
+                  fillColor: (rowIndex: number) => {
+                    if (rowIndex === 0) return "#1F4E79";
+                    return rowIndex % 2 === 0 ? "#F9FBFD" : null;
+                  },
+                  hLineWidth: () => 0.5,
+                  vLineWidth: () => 0.5,
+                  hLineColor: () => "#D9D9D9",
+                  vLineColor: () => "#D9D9D9",
+                },
+                margin: [0, 0, 0, 15] as [number, number, number, number],
+              },
+            ]
+          : []),
 
         // ── BẢNG CHI TIẾT VI PHẠM ───────────────────────────────────────────
         { text: "II. PHÂN BỔ VI PHẠM THEO LOẠI TRANG BỊ BẢO HỘ", style: "sectionTitle" },
@@ -345,8 +470,10 @@ export class PdfReportEngine {
             hLineColor: () => "#D9D9D9",
             vLineColor: () => "#D9D9D9",
           },
-          margin: [0, 5, 0, 25],
+          margin: [0, 5, 0, 20],
         },
+
+        ...zoneContent,
 
         // ── CHỮ KÝ XÁC NHẬN ─────────────────────────────────────────────────
         {

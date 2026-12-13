@@ -1,18 +1,32 @@
 import ExcelJS from "exceljs";
 import { AggregatedReportDataDto } from "../reporting.dto";
 
+const EXCEL_FORMULA_TRIGGER = /^[\s\t\r\n]*[=+\-@]|^[\t\r]/;
+
 /**
  * Excel Report Generation Engine
  * 100% Pure JavaScript (exceljs), không phụ thuộc OS, không native dependencies
  */
 export class ExcelReportEngine {
   /**
+   * Làm sạch chuỗi chống Excel Formula Injection (CWE-1236)
+   */
+  public static sanitizeCell(value: unknown): string {
+    if (value === null || value === undefined) return "";
+    const str = String(value);
+    if (EXCEL_FORMULA_TRIGGER.test(str)) {
+      return `'${str}`;
+    }
+    return str;
+  }
+
+  /**
    * Tạo file Excel .xlsx từ dữ liệu báo cáo tổng hợp
    */
   public static async generate(data: AggregatedReportDataDto): Promise<Buffer> {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "Smart PPE Monitoring System";
-    workbook.lastModifiedBy = data.generatedBy || "HSE Inspector";
+    workbook.lastModifiedBy = ExcelReportEngine.sanitizeCell(data.generatedBy || "HSE Inspector");
     workbook.created = new Date();
     workbook.modified = new Date();
 
@@ -24,7 +38,9 @@ export class ExcelReportEngine {
     // 1. Tiêu đề chính
     wsSummary.mergeCells("A1:G1");
     const titleCell = wsSummary.getCell("A1");
-    titleCell.value = data.templateName || "BÁO CÁO KIỂM TOÁN TUÂN THỦ AN TOÀN PPE";
+    titleCell.value = ExcelReportEngine.sanitizeCell(
+      data.templateName || "BÁO CÁO KIỂM TOÁN TUÂN THỦ AN TOÀN PPE",
+    );
     titleCell.font = { name: "Arial", size: 16, bold: true, color: { argb: "FFFFFFFF" } };
     titleCell.fill = {
       type: "pattern",
@@ -35,13 +51,14 @@ export class ExcelReportEngine {
     wsSummary.getRow(1).height = 36;
 
     // 2. Thông tin chung (Metadata)
+    const siteDisplay = data.siteName || data.siteId || "Tất cả công trường";
     const metaData: [string, string][] = [
-      ["Mã báo cáo:", data.reportId],
-      ["Mã mẫu chuẩn:", data.templateCode || "COMPLIANCE_MONTHLY"],
-      ["Cơ sở / Công trường (Site ID):", data.siteId],
-      ["Kỳ báo cáo:", `Từ ngày ${data.periodStart} đến ngày ${data.periodEnd}`],
-      ["Người tạo:", data.generatedBy],
-      ["Thời điểm kết xuất:", data.generatedAt],
+      ["Mã báo cáo:", ExcelReportEngine.sanitizeCell(data.reportId)],
+      ["Mã mẫu chuẩn:", ExcelReportEngine.sanitizeCell(data.templateCode || "COMPLIANCE_MONTHLY")],
+      ["Cơ sở / Công trường:", ExcelReportEngine.sanitizeCell(siteDisplay)],
+      ["Kỳ báo cáo:", ExcelReportEngine.sanitizeCell(`Từ ngày ${data.periodStart} đến ngày ${data.periodEnd}`)],
+      ["Người tạo:", ExcelReportEngine.sanitizeCell(data.generatedBy)],
+      ["Thời điểm kết xuất:", ExcelReportEngine.sanitizeCell(data.generatedAt)],
     ];
 
     let currentRow = 3;
@@ -50,7 +67,7 @@ export class ExcelReportEngine {
       const valCell = wsSummary.getCell(`B${currentRow}`);
       lblCell.value = label;
       lblCell.font = { name: "Arial", size: 10, bold: true, color: { argb: "FF333333" } };
-      valCell.value = val;
+      valCell.value = ExcelReportEngine.sanitizeCell(val);
       valCell.font = { name: "Arial", size: 10, color: { argb: "FF000000" } };
       wsSummary.mergeCells(`B${currentRow}:E${currentRow}`);
       currentRow++;
@@ -66,10 +83,16 @@ export class ExcelReportEngine {
 
     currentRow++;
     const kpiRowStart = currentRow;
+    const resolutionPct =
+      data.summary.trueViolations > 0
+        ? `${Number(((data.summary.resolvedIncidents / data.summary.trueViolations) * 100).toFixed(1))}%`
+        : "—";
     const kpis: [string, string | number, string][] = [
       ["Tổng số sự cố ghi nhận", data.summary.totalIncidents, "vụ"],
       ["Vi phạm an toàn thực tế", data.summary.trueViolations, "trường hợp"],
-      ["Cảnh báo sai (False Alarms)", data.summary.falseAlarms, "lần"],
+      ["Đã khắc phục", data.summary.resolvedIncidents, "trường hợp"],
+      ["Tỷ lệ khắc phục (Đã xử lý / Vi phạm thực)", resolutionPct, ""],
+      ["Cảnh báo sai", data.summary.falseAlarms, "lần"],
       ["Tỷ lệ cảnh báo sai", `${data.summary.falseAlarmRate}%`, ""],
       ["Tỷ lệ tuân thủ HSE", `${data.summary.complianceRate}%`, ""],
       ["Thời gian khắc phục (MTTR)", `${data.summary.meanTimeToResolveHours} giờ`, ""],
@@ -79,12 +102,12 @@ export class ExcelReportEngine {
       wsSummary.getCell(`A${currentRow}`).value = kpiName;
       wsSummary.getCell(`A${currentRow}`).font = { name: "Arial", size: 10, bold: true };
       const valC = wsSummary.getCell(`B${currentRow}`);
-      valC.value = kpiVal;
+      valC.value = typeof kpiVal === "number" ? kpiVal : ExcelReportEngine.sanitizeCell(kpiVal);
       valC.font = {
         name: "Arial",
         size: 11,
         bold: true,
-        color: { argb: kpiName.includes("tuân thủ") ? "FF008000" : "FF000000" },
+        color: { argb: kpiName.includes("tuân thủ") || kpiName.includes("khắc phục") ? "FF008000" : "FF000000" },
       };
       valC.alignment = { horizontal: "right" };
       wsSummary.getCell(`C${currentRow}`).value = unit;
@@ -99,6 +122,53 @@ export class ExcelReportEngine {
           left: { style: "thin", color: { argb: "FFDDDDDD" } },
           right: { style: "thin", color: { argb: "FFDDDDDD" } },
         };
+      }
+    }
+
+    if (data.summary.severityBreakdown) {
+      currentRow += 1;
+      wsSummary.mergeCells(`A${currentRow}:F${currentRow}`);
+      const slaTitle = wsSummary.getCell(`A${currentRow}`);
+      slaTitle.value = "HIỆU SUẤT XỬ LÝ THEO MỨC ĐỘ NGHIÊM TRỌNG & SLA";
+      slaTitle.font = { name: "Arial", size: 11, bold: true, color: { argb: "FF1F4E79" } };
+      currentRow++;
+
+      const slaHeaders = ["Mức độ", "Tổng sự cố", "Đã xử lý", "Mục tiêu SLA (phút)", "MTTR thực tế (phút)", "Trạng thái SLA"];
+      const slaHeaderRow = wsSummary.getRow(currentRow);
+      slaHeaders.forEach((title, idx) => {
+        const cell = slaHeaderRow.getCell(idx + 1);
+        cell.value = title;
+        cell.font = { name: "Arial", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF2E75B6" } };
+        cell.alignment = { horizontal: "center", vertical: "middle" };
+      });
+      currentRow++;
+
+      for (const lvl of ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const) {
+        const item = data.summary.severityBreakdown[lvl];
+        if (!item) continue;
+        const slaState =
+          item.resolved === 0
+            ? "Chưa có dữ liệu"
+            : item.actualMttrMinutes <= item.targetSlaMinutes
+              ? "Đạt SLA"
+              : "Vượt SLA";
+        const row = wsSummary.getRow(currentRow);
+        row.getCell(1).value = lvl;
+        row.getCell(2).value = item.count;
+        row.getCell(3).value = item.resolved;
+        row.getCell(4).value = item.targetSlaMinutes;
+        row.getCell(5).value = item.actualMttrMinutes;
+        row.getCell(6).value = slaState;
+        row.getCell(6).font = {
+          name: "Arial",
+          size: 10,
+          bold: true,
+          color: {
+            argb: slaState === "Đạt SLA" ? "FF008000" : slaState === "Vượt SLA" ? "FFC62828" : "FF666666",
+          },
+        };
+        currentRow++;
       }
     }
 
@@ -148,7 +218,7 @@ export class ExcelReportEngine {
         const row = wsSummary.getRow(currentRow);
         row.getCell(1).value = index + 1;
         row.getCell(1).alignment = { horizontal: "center" };
-        row.getCell(2).value = item.violationType;
+        row.getCell(2).value = ExcelReportEngine.sanitizeCell(item.violationType);
         row.getCell(3).value = item.count;
         row.getCell(3).alignment = { horizontal: "right" };
         row.getCell(4).value = `${item.percentage}%`;
@@ -229,7 +299,7 @@ export class ExcelReportEngine {
         const row = wsCamera.getRow(camCurrentRow);
         row.getCell(1).value = idx + 1;
         row.getCell(1).alignment = { horizontal: "center" };
-        row.getCell(2).value = cam.cameraId;
+        row.getCell(2).value = ExcelReportEngine.sanitizeCell(cam.cameraId);
         row.getCell(3).value = cam.totalViolations;
         row.getCell(3).alignment = { horizontal: "right" };
         row.getCell(4).value = cam.confirmedCount;
@@ -281,7 +351,7 @@ export class ExcelReportEngine {
     } else {
       data.trends.forEach((t) => {
         const row = wsCamera.getRow(camCurrentRow);
-        row.getCell(1).value = t.date;
+        row.getCell(1).value = ExcelReportEngine.sanitizeCell(t.date);
         row.getCell(1).alignment = { horizontal: "center" };
         row.getCell(2).value = t.totalIncidents;
         row.getCell(2).alignment = { horizontal: "right" };
@@ -300,6 +370,42 @@ export class ExcelReportEngine {
             right: { style: "thin", color: { argb: "FFE0E0E0" } },
           };
         }
+        camCurrentRow++;
+      });
+    }
+
+    if (data.zoneRankings && data.zoneRankings.length > 0) {
+      camCurrentRow += 2;
+      wsCamera.mergeCells(`A${camCurrentRow}:F${camCurrentRow}`);
+      const zoneTitle = wsCamera.getCell(`A${camCurrentRow}`);
+      zoneTitle.value = "PHÂN BỔ VI PHẠM THEO KHU VỰC LÀM VIỆC";
+      zoneTitle.font = { name: "Arial", size: 12, bold: true, color: { argb: "FF1F4E79" } };
+
+      camCurrentRow++;
+      const zoneHeaders = ["STT", "Khu vực", "Số camera", "Tổng sự cố", "Đã xác nhận", "Đã khắc phục"];
+      const zoneHeaderRow = wsCamera.getRow(camCurrentRow);
+      zoneHeaders.forEach((h, idx) => {
+        const cell = zoneHeaderRow.getCell(idx + 1);
+        cell.value = h;
+        cell.font = { name: "Arial", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF2E75B6" } };
+        cell.alignment = { vertical: "middle", horizontal: "center" };
+      });
+      camCurrentRow++;
+
+      data.zoneRankings.forEach((z, idx) => {
+        const row = wsCamera.getRow(camCurrentRow);
+        row.getCell(1).value = idx + 1;
+        row.getCell(1).alignment = { horizontal: "center" };
+        row.getCell(2).value = ExcelReportEngine.sanitizeCell(z.zoneName);
+        row.getCell(3).value = z.cameraCount;
+        row.getCell(3).alignment = { horizontal: "right" };
+        row.getCell(4).value = z.totalViolations;
+        row.getCell(4).alignment = { horizontal: "right" };
+        row.getCell(5).value = z.confirmedCount;
+        row.getCell(5).alignment = { horizontal: "right" };
+        row.getCell(6).value = z.resolvedCount;
+        row.getCell(6).alignment = { horizontal: "right" };
         camCurrentRow++;
       });
     }
@@ -352,9 +458,9 @@ export class ExcelReportEngine {
         const row = wsAi.getRow(4 + idx);
         row.getCell(1).value = idx + 1;
         row.getCell(1).alignment = { horizontal: "center" };
-        row.getCell(2).value = ai.statDate;
+        row.getCell(2).value = ExcelReportEngine.sanitizeCell(ai.statDate);
         row.getCell(2).alignment = { horizontal: "center" };
-        row.getCell(3).value = ai.cameraId;
+        row.getCell(3).value = ExcelReportEngine.sanitizeCell(ai.cameraId);
         row.getCell(4).value = ai.avgFps;
         row.getCell(4).alignment = { horizontal: "right" };
         row.getCell(5).value = ai.avgLatencyMs;

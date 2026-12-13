@@ -294,9 +294,17 @@ export interface CreateReportTemplateDto {
   version?: string;
 }
 
+export interface UpdateReportTemplateDto {
+  name?: string;
+  description?: string | null;
+  fileType?: ReportFileType | string;
+  version?: string;
+  status?: ReportTemplateStatus | string;
+}
+
 export interface GenerateReportDto {
   templateId: string;
-  siteId: string;
+  siteId?: string | null;
   reportType: ReportType | string;
   periodStart: string;
   periodEnd: string;
@@ -305,7 +313,7 @@ export interface GenerateReportDto {
 export interface ReportGenerationDto {
   id: string;
   templateId: string;
-  siteId: string;
+  siteId: string | null;
   reportType: ReportType | string;
   periodStart: string;
   periodEnd: string;
@@ -313,6 +321,7 @@ export interface ReportGenerationDto {
   status: ReportStatus | string;
   filePath?: string | null;
   fileName?: string | null;
+  hasSnapshot?: boolean;
   errorMessage?: string | null;
   generatedAt: string;
   createdAt: string;
@@ -326,6 +335,44 @@ export interface ReportHistoryQueryDto {
   siteIds?: string[];
   reportType?: string;
   status?: string;
+}
+
+export interface ReportHistoryCountsQueryDto {
+  siteId?: string;
+  siteIds?: string[];
+}
+
+export interface ReportHistoryCountsDto {
+  total: number;
+  byType: {
+    DAILY: number;
+    WEEKLY: number;
+    MONTHLY: number;
+    VIOLATION_SUMMARY: number;
+    AI_PERFORMANCE: number;
+  };
+  byStatus: {
+    COMPLETED: number;
+    PROCESSING: number;
+    PENDING: number;
+    FAILED: number;
+  };
+}
+
+export interface SiteSummaryItemDto {
+  siteId: string;
+  summary: StatisticsSummaryDto;
+}
+
+export interface ZoneStatDto {
+  zoneId: string | null;
+  zoneName: string;
+  siteId: string | null;
+  cameraCount: number;
+  totalViolations: number;
+  confirmedCount: number;
+  falseAlarmCount: number;
+  resolvedCount: number;
 }
 
 // ── AI Models & Version Governance DTOs ───────────────────────────────────────
@@ -405,7 +452,8 @@ export interface AggregatedReportDataDto {
   reportType: string;
   templateCode?: string;
   templateName?: string;
-  siteId: string;
+  siteId: string | null;
+  siteName?: string | null;
   periodStart: string;
   periodEnd: string;
   generatedBy: string;
@@ -413,6 +461,7 @@ export interface AggregatedReportDataDto {
   summary: StatisticsSummaryDto;
   violationsBreakdown: ViolationTypeStatDto[];
   cameraRankings: CameraStatDto[];
+  zoneRankings?: ZoneStatDto[];
   trends: TrendItemDto[];
   aiPerformance?: AiPerformanceStatDto[];
 }

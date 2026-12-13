@@ -83,6 +83,7 @@ const corsOptions: cors.CorsOptions = {
     }
   },
   credentials: true,
+  exposedHeaders: ["Content-Disposition", "Content-Type", "Content-Length"],
 };
 reportingApp.use(cors(corsOptions));
 reportingApp.use(
