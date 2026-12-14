@@ -268,13 +268,33 @@ export class ReportingController {
     }
   };
 
-  recordAiPerformance = async (
+  recordInternalAiPerformance = async (
     req: Request<unknown, unknown, RecordAiPerformanceDto>,
     res: Response,
     next: NextFunction,
   ) => {
     try {
       const metric = await this.service.recordAiPerformance(req.body);
+      return res.status(201).json({
+        success: true,
+        message: "AI performance telemetry recorded successfully",
+        data: metric,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+  recordAiPerformance = async (
+    req: Request<unknown, unknown, RecordAiPerformanceDto>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const metric = await this.service.recordAiPerformance(req.body, {
+        validateCameraExists: true,
+        callOptions: this.extractCallOptions(req),
+      });
       return res.status(201).json({
         success: true,
         message: "AI performance telemetry recorded successfully",

@@ -97,6 +97,7 @@ reportingApp.use(cookieParser());
 // SEC-10: Caching trạng thái sức khỏe CSDL với TTL 5s để chống DoS connection pool starvation
 let lastHealthCheckTime = 0;
 let lastHealthStatus = true;
+let inFlightHealthCheck: Promise<boolean> | null = null;
 let customHealthChecker: (() => Promise<boolean>) | null = null;
 const DB_HEALTH_CACHE_TTL_MS = 5000;
 
@@ -109,29 +110,38 @@ export function setCustomHealthChecker(
 export function resetDatabaseHealthCache(): void {
   lastHealthCheckTime = 0;
   lastHealthStatus = true;
+  inFlightHealthCheck = null;
   customHealthChecker = null;
 }
 
 export const checkDatabaseHealth = async (): Promise<boolean> => {
   const now = Date.now();
-  if (now - lastHealthCheckTime > DB_HEALTH_CACHE_TTL_MS) {
-    if (customHealthChecker) {
-      try {
+  if (now - lastHealthCheckTime <= DB_HEALTH_CACHE_TTL_MS) {
+    return lastHealthStatus;
+  }
+
+  if (inFlightHealthCheck) {
+    return inFlightHealthCheck;
+  }
+
+  inFlightHealthCheck = (async () => {
+    try {
+      if (customHealthChecker) {
         lastHealthStatus = await customHealthChecker();
-      } catch {
-        lastHealthStatus = false;
-      }
-    } else {
-      try {
+      } else {
         await reportingPrisma.$queryRaw`SELECT 1`;
         lastHealthStatus = true;
-      } catch {
-        lastHealthStatus = false;
       }
+    } catch {
+      lastHealthStatus = false;
+    } finally {
+      lastHealthCheckTime = Date.now();
+      inFlightHealthCheck = null;
     }
-    lastHealthCheckTime = now;
-  }
-  return lastHealthStatus;
+    return lastHealthStatus;
+  })();
+
+  return inFlightHealthCheck;
 };
 
 export const healthHandler = async (_req: express.Request, res: express.Response) => {

@@ -119,7 +119,7 @@ describe("Dashboard KPI & Real-time Fallback Suite", () => {
   });
 
   describe("2. Active AI Model Resolution & Fallback", () => {
-    it("should return default YOLO11m-PPE model when no deployed version in database", async () => {
+    it("should return null when no deployed version in database (no fabricated fallback)", async () => {
       const mockDb = {
         aiModelVersion: {
           findFirst: async () => null,
@@ -129,15 +129,10 @@ describe("Dashboard KPI & Real-time Fallback Suite", () => {
       const repo = new ReportingRepository(mockDb);
       const activeModel = await repo.findActiveModelDetails();
 
-      assert.deepEqual(activeModel, {
-        name: "YOLO11m-PPE",
-        version: "1.0.0",
-        latencyMs: 18,
-        fps: 28,
-      });
+      assert.equal(activeModel, null);
     });
 
-    it("should extract deployed model info and metrics when model exists in DB", async () => {
+    it("should extract deployed model info and prioritize live telemetry over static declared metrics", async () => {
       const mockDb = {
         aiModelVersion: {
           findFirst: async () => ({
@@ -145,7 +140,9 @@ describe("Dashboard KPI & Real-time Fallback Suite", () => {
             version: "2.1.0",
             metrics: { latencyMs: 15, fps: 32 },
             model: { name: "Custom-PPE-YOLO" },
-            performanceStatistics: [],
+            performanceStatistics: [
+              { avgLatencyMs: 24.4, avgFps: 26.2, totalFrames: 1000n },
+            ],
           }),
         },
       };
@@ -156,8 +153,8 @@ describe("Dashboard KPI & Real-time Fallback Suite", () => {
       assert.deepEqual(activeModel, {
         name: "Custom-PPE-YOLO",
         version: "2.1.0",
-        latencyMs: 15,
-        fps: 32,
+        latencyMs: 24.4,
+        fps: 26.2,
       });
     });
   });

@@ -243,6 +243,9 @@ function serializeAiPerformance(stat: any): AiPerformanceStatDto {
       stat.e2eAlertLatencyMs !== null && stat.e2eAlertLatencyMs !== undefined
         ? Number(stat.e2eAlertLatencyMs)
         : null,
+    ...(stat.e2eAlertCount !== undefined && stat.e2eAlertCount !== null
+      ? { e2eAlertCount: Number(stat.e2eAlertCount) }
+      : {}),
     totalFrames: stat.totalFrames != null ? stat.totalFrames.toString() : "0",
   };
 }
@@ -2260,6 +2263,11 @@ export class ReportingRepository {
     } else if (filter.cameraId) {
       where.cameraId = filter.cameraId;
     }
+    if (filter.modelVersionId) {
+      where.modelVersionId = filter.modelVersionId;
+    } else if (filter.modelId) {
+      where.modelVersion = { modelId: filter.modelId };
+    }
     if (filter.startDate || filter.endDate) {
       where.statDate = {};
       if (filter.startDate) {
@@ -2288,7 +2296,9 @@ export class ReportingRepository {
       (dto.p95LatencyMs !== undefined &&
         (!Number.isFinite(dto.p95LatencyMs) || dto.p95LatencyMs < 0)) ||
       (dto.e2eAlertLatencyMs !== undefined &&
-        (!Number.isFinite(dto.e2eAlertLatencyMs) || dto.e2eAlertLatencyMs < 0))
+        (!Number.isFinite(dto.e2eAlertLatencyMs) || dto.e2eAlertLatencyMs < 0)) ||
+      (dto.e2eAlertCount !== undefined &&
+        (!Number.isFinite(dto.e2eAlertCount) || dto.e2eAlertCount <= 0))
     ) {
       throw new AppError(
         "Dữ liệu hiệu năng không hợp lệ (phải là số thực hữu hạn)",
@@ -2301,6 +2311,17 @@ export class ReportingRepository {
       dto.statDate || formatVietnamDate(new Date(), "YYYY-MM-DD");
     const normalizedDate = new Date(statDateString);
     const frameCount = BigInt(dto.frameCount || 1);
+    const incomingP95 =
+      dto.p95LatencyMs !== undefined ? Number(dto.p95LatencyMs.toFixed(2)) : null;
+    const incomingE2e =
+      dto.e2eAlertLatencyMs !== undefined
+        ? Number(dto.e2eAlertLatencyMs.toFixed(2))
+        : null;
+    const incomingP95Frames = incomingP95 !== null ? frameCount : 0n;
+    const incomingE2eCount =
+      incomingE2e !== null
+        ? Math.max(1, Math.trunc(dto.e2eAlertCount ?? 1))
+        : 0;
 
     // SEC-34: Xác thực sự tồn tại của modelVersionId trong cơ sở dữ liệu nếu được cung cấp
     if (dto.modelVersionId && this.prisma.aiModelVersion) {
@@ -2316,36 +2337,12 @@ export class ReportingRepository {
       }
     }
 
-    const computeWeightedOptionalMetric = (
-      existingVal: unknown,
-      incomingVal: number | undefined,
-      prevFrames: bigint,
-      nextTotalFrames: bigint,
-    ): number | null => {
-      if (incomingVal === undefined) {
-        return existingVal !== null && existingVal !== undefined
-          ? Number(existingVal)
-          : null;
-      }
-      if (existingVal !== null && existingVal !== undefined) {
-        return Number(
-          (
-            (Number(existingVal) * Number(prevFrames) +
-              incomingVal * Number(frameCount)) /
-            Number(nextTotalFrames)
-          ).toFixed(2),
-        );
-      }
-      return Number(incomingVal.toFixed(2));
-    };
-
     const applyWeightedUpdate = async (existing: any) => {
-      const prevTotalFrames = existing.totalFrames;
+      const prevTotalFrames = BigInt(existing.totalFrames ?? 0);
       const newTotalFrames = prevTotalFrames + frameCount;
       const prevAvgFps = Number(existing.avgFps);
       const prevAvgLatency = Number(existing.avgLatencyMs);
 
-      // Tính trung bình có trọng số
       const updatedAvgFps = Number(
         (
           (prevAvgFps * Number(prevTotalFrames) +
@@ -2360,18 +2357,59 @@ export class ReportingRepository {
           Number(newTotalFrames)
         ).toFixed(2),
       );
-      const updatedP95LatencyMs = computeWeightedOptionalMetric(
-        existing.p95LatencyMs,
-        dto.p95LatencyMs,
-        prevTotalFrames,
-        newTotalFrames,
+
+      // P95 weighted strictly by p95SampleFrames (not unmeasured frames)
+      const prevP95Frames = BigInt(
+        existing.p95SampleFrames ??
+          (existing.p95LatencyMs !== null && existing.p95LatencyMs !== undefined
+            ? prevTotalFrames
+            : 0n),
       );
-      const updatedE2eAlertLatencyMs = computeWeightedOptionalMetric(
-        existing.e2eAlertLatencyMs,
-        dto.e2eAlertLatencyMs,
-        prevTotalFrames,
-        newTotalFrames,
+      const nextP95Frames = prevP95Frames + incomingP95Frames;
+      let updatedP95LatencyMs: number | null =
+        existing.p95LatencyMs !== null && existing.p95LatencyMs !== undefined
+          ? Number(existing.p95LatencyMs)
+          : null;
+      if (incomingP95 !== null) {
+        updatedP95LatencyMs =
+          updatedP95LatencyMs !== null && prevP95Frames > 0n
+            ? Number(
+                (
+                  (updatedP95LatencyMs * Number(prevP95Frames) +
+                    incomingP95 * Number(incomingP95Frames)) /
+                  Number(nextP95Frames)
+                ).toFixed(2),
+              )
+            : Number(incomingP95.toFixed(2));
+      }
+
+      // E2E alert latency weighted strictly by discrete e2eAlertCount (never totalFrames)
+      const prevE2eCount = Number(
+        existing.e2eAlertCount ??
+          (existing.e2eAlertLatencyMs !== null &&
+          existing.e2eAlertLatencyMs !== undefined
+            ? 1
+            : 0),
       );
+      const nextE2eCount = prevE2eCount + incomingE2eCount;
+      let updatedE2eAlertLatencyMs: number | null =
+        existing.e2eAlertLatencyMs !== null &&
+        existing.e2eAlertLatencyMs !== undefined
+          ? Number(existing.e2eAlertLatencyMs)
+          : null;
+      if (incomingE2e !== null) {
+        updatedE2eAlertLatencyMs =
+          updatedE2eAlertLatencyMs !== null && prevE2eCount > 0
+            ? Number(
+                (
+                  (updatedE2eAlertLatencyMs * prevE2eCount +
+                    incomingE2e * incomingE2eCount) /
+                  nextE2eCount
+                ).toFixed(2),
+              )
+            : Number(incomingE2e.toFixed(2));
+      }
+
       const updatedMaxLatency = Math.max(
         existing.maxLatencyMs,
         Math.round(dto.latencyMs),
@@ -2399,7 +2437,9 @@ export class ReportingRepository {
           avgLatencyMs: updatedAvgLatency,
           maxLatencyMs: updatedMaxLatency,
           p95LatencyMs: updatedP95LatencyMs,
+          p95SampleFrames: nextP95Frames,
           e2eAlertLatencyMs: updatedE2eAlertLatencyMs,
+          e2eAlertCount: nextE2eCount,
           totalFrames: newTotalFrames,
           modelVersionId: dto.modelVersionId ?? existing.modelVersionId,
         },
@@ -2413,12 +2453,6 @@ export class ReportingRepository {
       Math.round(dto.latencyMs),
       dto.p95LatencyMs !== undefined ? Math.round(dto.p95LatencyMs) : 0,
     );
-    const incomingP95 =
-      dto.p95LatencyMs !== undefined ? Number(dto.p95LatencyMs.toFixed(2)) : null;
-    const incomingE2e =
-      dto.e2eAlertLatencyMs !== undefined
-        ? Number(dto.e2eAlertLatencyMs.toFixed(2))
-        : null;
     const modelVersionId = dto.modelVersionId ?? null;
 
     if (
@@ -2446,7 +2480,9 @@ export class ReportingRepository {
             "avg_latency_ms",
             "max_latency_ms",
             "p95_latency_ms",
+            "p95_sample_frames",
             "e2e_alert_latency_ms",
+            "e2e_alert_count",
             "total_frames",
             "updated_at"
           ) VALUES (
@@ -2457,7 +2493,9 @@ export class ReportingRepository {
             ${initialAvgLatency}::numeric(10,2),
             ${incomingMaxLatency}::integer,
             ${incomingP95}::numeric(10,2),
+            ${incomingP95Frames}::bigint,
             ${incomingE2e}::numeric(10,2),
+            ${incomingE2eCount}::integer,
             ${frameCount}::bigint,
             CURRENT_TIMESTAMP
           )
@@ -2482,23 +2520,57 @@ export class ReportingRepository {
               WHEN "ai_performance_statistics"."p95_latency_ms" IS NULL THEN ROUND(${incomingP95}::numeric, 2)
               ELSE ROUND(
                 (
-                  "ai_performance_statistics"."p95_latency_ms"::numeric * "ai_performance_statistics"."total_frames"::numeric +
-                  ${incomingP95}::numeric * ${frameCount}::numeric
-                ) / ("ai_performance_statistics"."total_frames" + ${frameCount}::bigint)::numeric,
+                  "ai_performance_statistics"."p95_latency_ms"::numeric * (
+                    CASE
+                      WHEN "ai_performance_statistics"."p95_sample_frames" > 0 THEN "ai_performance_statistics"."p95_sample_frames"
+                      ELSE "ai_performance_statistics"."total_frames"
+                    END
+                  )::numeric +
+                  ${incomingP95}::numeric * ${incomingP95Frames}::numeric
+                ) / (
+                  CASE
+                    WHEN "ai_performance_statistics"."p95_sample_frames" > 0 THEN "ai_performance_statistics"."p95_sample_frames"
+                    ELSE "ai_performance_statistics"."total_frames"
+                  END + ${incomingP95Frames}::bigint
+                )::numeric,
                 2
               )
             END,
+            "p95_sample_frames" = (
+              CASE
+                WHEN "ai_performance_statistics"."p95_sample_frames" > 0 THEN "ai_performance_statistics"."p95_sample_frames"
+                WHEN "ai_performance_statistics"."p95_latency_ms" IS NOT NULL THEN "ai_performance_statistics"."total_frames"
+                ELSE 0::bigint
+              END
+            ) + ${incomingP95Frames}::bigint,
             "e2e_alert_latency_ms" = CASE
               WHEN ${incomingE2e}::numeric IS NULL THEN "ai_performance_statistics"."e2e_alert_latency_ms"
               WHEN "ai_performance_statistics"."e2e_alert_latency_ms" IS NULL THEN ROUND(${incomingE2e}::numeric, 2)
               ELSE ROUND(
                 (
-                  "ai_performance_statistics"."e2e_alert_latency_ms"::numeric * "ai_performance_statistics"."total_frames"::numeric +
-                  ${incomingE2e}::numeric * ${frameCount}::numeric
-                ) / ("ai_performance_statistics"."total_frames" + ${frameCount}::bigint)::numeric,
+                  "ai_performance_statistics"."e2e_alert_latency_ms"::numeric * (
+                    CASE
+                      WHEN "ai_performance_statistics"."e2e_alert_count" > 0 THEN "ai_performance_statistics"."e2e_alert_count"
+                      ELSE 1
+                    END
+                  )::numeric +
+                  ${incomingE2e}::numeric * ${incomingE2eCount}::numeric
+                ) / (
+                  CASE
+                    WHEN "ai_performance_statistics"."e2e_alert_count" > 0 THEN "ai_performance_statistics"."e2e_alert_count"
+                    ELSE 1
+                  END + ${incomingE2eCount}::integer
+                )::numeric,
                 2
               )
             END,
+            "e2e_alert_count" = (
+              CASE
+                WHEN "ai_performance_statistics"."e2e_alert_count" > 0 THEN "ai_performance_statistics"."e2e_alert_count"
+                WHEN "ai_performance_statistics"."e2e_alert_latency_ms" IS NOT NULL THEN 1
+                ELSE 0
+              END
+            ) + ${incomingE2eCount}::integer,
             "total_frames" = "ai_performance_statistics"."total_frames" + ${frameCount}::bigint,
             "model_version_id" = COALESCE(${modelVersionId}::uuid, "ai_performance_statistics"."model_version_id"),
             "updated_at" = CURRENT_TIMESTAMP
@@ -2512,6 +2584,7 @@ export class ReportingRepository {
             "max_latency_ms" AS "maxLatencyMs",
             "p95_latency_ms" AS "p95LatencyMs",
             "e2e_alert_latency_ms" AS "e2eAlertLatencyMs",
+            "e2e_alert_count" AS "e2eAlertCount",
             "total_frames" AS "totalFrames",
             "created_at" AS "createdAt",
             "updated_at" AS "updatedAt"
@@ -2574,7 +2647,9 @@ export class ReportingRepository {
           avgLatencyMs: initialAvgLatency,
           maxLatencyMs: incomingMaxLatency,
           p95LatencyMs: incomingP95,
+          p95SampleFrames: incomingP95Frames,
           e2eAlertLatencyMs: incomingE2e,
+          e2eAlertCount: incomingE2eCount,
           totalFrames: frameCount,
         },
       });
@@ -3364,9 +3439,11 @@ export class ReportingRepository {
 
     const v = await this.prisma.aiModelVersion.findFirst({
       where,
+      include: { model: true },
       orderBy: { deployedAt: "desc" },
     });
     if (!v) return null;
+    const parentModel = (v as any).model;
     return {
       id: v.id,
       modelId: v.modelId,
@@ -3378,6 +3455,20 @@ export class ReportingRepository {
       metrics: v.metrics as any,
       deployedAt: v.deployedAt?.toISOString() ?? null,
       createdAt: v.createdAt.toISOString(),
+      ...(parentModel
+        ? {
+            modelName: parentModel.name,
+            modelCode: parentModel.code,
+            modelType: parentModel.modelType,
+            model: {
+              id: parentModel.id,
+              name: parentModel.name,
+              code: parentModel.code,
+              modelType: parentModel.modelType,
+              status: parentModel.status,
+            },
+          }
+        : {}),
     };
   }
 
@@ -3440,11 +3531,18 @@ export class ReportingRepository {
     versionId: string,
   ): Promise<AiModelVersionDto> {
     return this.prisma.$transaction(async (tx) => {
-      // GRP-P2-02: Khóa dòng ai_models bằng SELECT ... FOR UPDATE để tuần tự hóa deploy đồng thời
+      // GRP-P2-02: Khóa các bản ghi ai_models cùng modelType theo thứ tự cố định để chống race/deadlock khi deploy chéo model
       const lockedModels = await tx.$queryRaw<
-        Array<{ id: string; status: string }>
-      >`SELECT id, status FROM "ai_models" WHERE id = ${modelId}::uuid FOR UPDATE`;
-      const parentModel = lockedModels?.[0];
+        Array<{ id: string; status: string; modelType?: string }>
+      >`
+        SELECT id, status, model_type AS "modelType"
+        FROM "ai_models"
+        WHERE model_type = (SELECT model_type FROM "ai_models" WHERE id = ${modelId}::uuid)
+        ORDER BY id ASC
+        FOR UPDATE
+      `;
+      const parentModel =
+        lockedModels?.find((m) => m.id === modelId) ?? lockedModels?.[0];
       if (!parentModel) {
         throw new AppError(
           "AI Model not found",
@@ -3456,7 +3554,7 @@ export class ReportingRepository {
         throw new AppError(
           `Không thể triển khai mô hình AI đang ở trạng thái ${parentModel.status}`,
           400,
-          ERROR_CODE.BAD_REQUEST,
+          ERROR_CODE.VALIDATION_ERROR,
         );
       }
 
@@ -3482,12 +3580,14 @@ export class ReportingRepository {
         );
       }
 
-      // Đánh dấu các version DEPLOYED khác cùng model là ARCHIVED
+      // Đảm bảo chỉ có duy nhất 1 phiên bản DEPLOYED cho mỗi modelType
       await tx.aiModelVersion.updateMany({
         where: {
-          modelId,
           status: AI_MODEL_VERSION_STATUS.DEPLOYED,
           id: { not: versionId },
+          ...(parentModel.modelType
+            ? { model: { modelType: parentModel.modelType } }
+            : { modelId }),
         },
         data: {
           status: AI_MODEL_VERSION_STATUS.ARCHIVED,
@@ -3624,8 +3724,11 @@ export class ReportingRepository {
     };
   }
 
-  async findActiveModelDetails(): Promise<ActiveModelSummaryDto> {
+  async findActiveModelDetails(
+    cameraIds?: string[],
+  ): Promise<ActiveModelSummaryDto | null> {
     try {
+      const hasCameraScope = Array.isArray(cameraIds);
       const v = await (this.prisma as any).aiModelVersion.findFirst({
         where: {
           status: "DEPLOYED",
@@ -3635,38 +3738,63 @@ export class ReportingRepository {
         },
         include: {
           model: true,
-          performanceStatistics: {
-            orderBy: { statDate: "desc" },
-            take: 1,
-          },
+          performanceStatistics:
+            hasCameraScope && cameraIds!.length === 0
+              ? { where: { cameraId: { in: [] } }, take: 0 }
+              : {
+                  ...(hasCameraScope ? { where: { cameraId: { in: cameraIds } } } : {}),
+                  orderBy: { statDate: "desc" },
+                  take: 50,
+                },
         },
         orderBy: { deployedAt: "desc" },
       });
 
-      if (v) {
-        const perf = v.performanceStatistics?.[0];
-        const metrics = (v.metrics as any) || {};
-        return {
-          name: v.model?.name || "YOLO11m-PPE",
-          version: v.version || "1.0.0",
-          latencyMs:
-            metrics.latencyMs ??
-            (perf?.avgLatencyMs ? Math.round(Number(perf.avgLatencyMs)) : 18),
-          fps:
-            metrics.fps ??
-            (perf?.avgFps ? Math.round(Number(perf.avgFps)) : 28),
-        };
+      if (!v) {
+        return null;
       }
-    } catch {
-      // Fallback an toàn khi DB chưa có bản ghi model nào
-    }
 
-    return {
-      name: "YOLO11m-PPE",
-      version: "1.0.0",
-      latencyMs: 18,
-      fps: 28,
-    };
+      const stats = Array.isArray(v.performanceStatistics)
+        ? v.performanceStatistics
+        : [];
+      let totalWeight = 0;
+      let latencySum = 0;
+      let fpsSum = 0;
+      for (const row of stats) {
+        const frames = Number(row?.totalFrames ?? 0);
+        const weight = Number.isFinite(frames) && frames > 0 ? frames : 1;
+        const lat = Number(row?.avgLatencyMs);
+        const fps = Number(row?.avgFps);
+        if (Number.isFinite(lat) && lat > 0 && Number.isFinite(fps) && fps > 0) {
+          totalWeight += weight;
+          latencySum += lat * weight;
+          fpsSum += fps * weight;
+        }
+      }
+
+      const metrics = (v.metrics as any) || {};
+      const liveLatency =
+        totalWeight > 0 ? Number((latencySum / totalWeight).toFixed(1)) : null;
+      const liveFps =
+        totalWeight > 0 ? Number((fpsSum / totalWeight).toFixed(1)) : null;
+      const declaredLatency =
+        typeof metrics.latencyMs === "number" && Number.isFinite(metrics.latencyMs)
+          ? metrics.latencyMs
+          : null;
+      const declaredFps =
+        typeof metrics.fps === "number" && Number.isFinite(metrics.fps)
+          ? metrics.fps
+          : null;
+
+      return {
+        name: v.model?.name || v.model?.code || v.version || "",
+        version: v.version || "",
+        latencyMs: liveLatency ?? declaredLatency,
+        fps: liveFps ?? declaredFps,
+      };
+    } catch {
+      return null;
+    }
   }
 
   async checkDatabaseHealth(): Promise<boolean> {

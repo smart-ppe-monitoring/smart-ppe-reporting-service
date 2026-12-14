@@ -9,7 +9,10 @@ import {
   requireAnyPermission,
   requireAdminRole,
 } from "../../middlewares/permission.middleware";
-import { heavyExportRateLimitMiddleware } from "../../middlewares/rate-limit.middleware";
+import {
+  createRateLimiter,
+  heavyExportRateLimitMiddleware,
+} from "../../middlewares/rate-limit.middleware";
 import { PERMISSIONS } from "../../common/constants/permission.constant";
 import {
   dashboardFilterSchema,
@@ -44,6 +47,12 @@ export const aiModelRouter = Router();
 
 const controller = new ReportingController();
 
+const telemetryWriteRateLimitMiddleware = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: process.env.NODE_ENV === "test" ? 1000 : 60,
+  message: "Quá nhiều yêu cầu ghi telemetry AI, vui lòng thử lại sau ít phút",
+});
+
 // ── 1. Statistics & Dashboard Routes (/api/v1/statistics) ────────────────────
 
 // Internal M2M endpoints (phải đặt trước authMiddleware)
@@ -51,7 +60,7 @@ statisticRouter.post(
   "/internal/record-ai-performance",
   requireInternalServiceToken,
   validate(recordAiPerformanceSchema, "body"),
-  controller.recordAiPerformance,
+  controller.recordInternalAiPerformance,
 );
 
 statisticRouter.post(
@@ -130,6 +139,8 @@ statisticRouter.get(
 statisticRouter.post(
   "/record-ai-performance",
   requirePermission(PERMISSIONS.PPE_MODEL_MANAGE),
+  requireAdminRole,
+  telemetryWriteRateLimitMiddleware,
   validate(recordAiPerformanceSchema, "body"),
   controller.recordAiPerformance,
 );

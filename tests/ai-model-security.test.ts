@@ -9,14 +9,11 @@ import { AI_MODEL_TYPE } from "../src/common/constants/reporting.constant";
 
 describe("Security Patch Verification: SEC-05 & SEC-06", () => {
   describe("SEC-05: AI Model Weight Path Validation Preventing Remote Code Execution", () => {
-    test("accepts valid model paths pointing to trusted storage with allowed extensions", () => {
+    test("accepts valid local model paths inside models/ ending with .pt or .onnx", () => {
       const validCases = [
         "models/yolov8n.pt",
         "models/detector/v1.0.0/model.onnx",
-        "models/ppe-yolo-v8/best.engine",
-        "s3://ppe-models/yolov8-weights.pt",
-        "s3://models-bucket/weights/detector.tflite",
-        "models/classifier/model.bin",
+        "models/ppe-yolo-v8/best.pt",
       ];
 
       for (const path of validCases) {
@@ -30,6 +27,15 @@ describe("Security Patch Verification: SEC-05 & SEC-06", () => {
           `Expected path '${path}' to pass validation`,
         );
       }
+
+      const strippedVersion = createAiModelVersionSchema.safeParse({
+        version: "v2.1.0",
+        modelPath: "models/yolo.pt",
+      });
+      assert.equal(strippedVersion.success, true);
+      if (strippedVersion.success) {
+        assert.equal(strippedVersion.data.version, "2.1.0");
+      }
     });
 
     test("allows omitting modelPath (optional field)", () => {
@@ -39,13 +45,16 @@ describe("Security Patch Verification: SEC-05 & SEC-06", () => {
       assert.equal(result.success, true);
     });
 
-    test("rejects dangerous external URLs, protocols, and path traversal attempts (RCE vectors)", () => {
+    test("rejects dangerous external URLs, unsupported storage schemes/extensions, and path traversal attempts", () => {
       const maliciousCases = [
         "https://attacker.com/weights.pt",
         "http://evil.com/model.onnx",
         "ftp://malicious.host/model.pt",
         "smb://192.168.1.50/share/exploit.pt",
         "file:///etc/passwd",
+        "s3://ppe-models/yolov8-weights.pt",
+        "models/ppe-yolo-v8/best.engine",
+        "models/classifier/model.bin",
         "models/../../etc/passwd.pt", // Path traversal
         "models/script.py", // Non-model executable script
         "models/payload.sh",

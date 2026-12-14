@@ -170,9 +170,9 @@ describe("Issue #5: AI p95LatencyMs, e2eAlertLatencyMs, Internal M2M Telemetry &
       assert.equal(second.e2eAlertLatencyMs, 400);
       assert.equal(second.totalFrames, "200");
 
-      // 3. Third batch merges weighted average accurately:
-      // p95 = (60*200 + 90*100)/300 = 70
-      // e2e = (400*200 + 250*100)/300 = 350
+      // 3. Third batch merges unbiased weighted averages:
+      // p95 = (60*100 + 90*100)/200 = 75 (unbiased by batch 1's null-p95 frames)
+      // e2e = (400*1 + 250*1)/2 = 325 (weighted by e2eAlertCount, not totalFrames)
       const third = await repo.recordAiPerformanceMetric({
         cameraId: "0192e21b-8321-789a-bcde-000000000001",
         statDate: "2026-11-25",
@@ -182,8 +182,8 @@ describe("Issue #5: AI p95LatencyMs, e2eAlertLatencyMs, Internal M2M Telemetry &
         e2eAlertLatencyMs: 250,
         frameCount: 100,
       });
-      assert.equal(third.p95LatencyMs, 70);
-      assert.equal(third.e2eAlertLatencyMs, 350);
+      assert.equal(third.p95LatencyMs, 75);
+      assert.equal(third.e2eAlertLatencyMs, 325);
       assert.equal(third.maxLatencyMs, 90);
       assert.equal(third.totalFrames, "300");
 
@@ -195,8 +195,50 @@ describe("Issue #5: AI p95LatencyMs, e2eAlertLatencyMs, Internal M2M Telemetry &
         latencyMs: 35,
         frameCount: 100,
       });
-      assert.equal(fourth.p95LatencyMs, 70);
-      assert.equal(fourth.e2eAlertLatencyMs, 350);
+      assert.equal(fourth.p95LatencyMs, 75);
+      assert.equal(fourth.e2eAlertLatencyMs, 325);
+
+      // 4b. Huge zero-alert frames earlier in the day must NOT freeze e2eAlertLatencyMs
+      let sparseRow: any = null;
+      const sparseRepo = new ReportingRepository({
+        aiPerformanceStatistic: {
+          findUnique: async () => sparseRow,
+          create: async ({ data }: any) => {
+            sparseRow = { id: "row-sparse", ...data, createdAt: new Date(), updatedAt: new Date() };
+            return sparseRow;
+          },
+          update: async ({ data }: any) => {
+            sparseRow = { ...sparseRow, ...data, updatedAt: new Date() };
+            return sparseRow;
+          },
+        },
+      } as any);
+      await sparseRepo.recordAiPerformanceMetric({
+        cameraId: "0192e21b-8321-789a-bcde-000000000001",
+        statDate: "2026-11-26",
+        fps: 25,
+        latencyMs: 30,
+        frameCount: 400_000,
+      });
+      await sparseRepo.recordAiPerformanceMetric({
+        cameraId: "0192e21b-8321-789a-bcde-000000000001",
+        statDate: "2026-11-26",
+        fps: 25,
+        latencyMs: 30,
+        e2eAlertLatencyMs: 200,
+        e2eAlertCount: 1,
+        frameCount: 150,
+      });
+      const secondAlertBatch = await sparseRepo.recordAiPerformanceMetric({
+        cameraId: "0192e21b-8321-789a-bcde-000000000001",
+        statDate: "2026-11-26",
+        fps: 25,
+        latencyMs: 30,
+        e2eAlertLatencyMs: 600,
+        e2eAlertCount: 1,
+        frameCount: 150,
+      });
+      assert.equal(secondAlertBatch.e2eAlertLatencyMs, 400);
 
       // 5. Repository rejects non-finite / negative p95LatencyMs or e2eAlertLatencyMs
       await assert.rejects(
@@ -375,7 +417,7 @@ describe("Issue #5: AI p95LatencyMs, e2eAlertLatencyMs, Internal M2M Telemetry &
       assert.equal(capturedAudit.details.aiRuntimeSync.status, AI_MODEL_DEPLOY_SYNC_STATUS.SYNCED);
     });
 
-    it("falls back to EVENT_PUBLISHED via Redis when HTTP fails, and degrades to FAILED without throwing when both fail", async () => {
+    it("returns DEFERRED_POLL (synced=false) via Redis when HTTP fails, and degrades to FAILED without throwing when both fail", async () => {
       const redisFallbackNotifier = new DefaultAiModelDeployNotifier({
         serviceUrl: "http://127.0.0.1:59998",
         syncEnabled: true,
@@ -395,10 +437,10 @@ describe("Issue #5: AI p95LatencyMs, e2eAlertLatencyMs, Internal M2M Telemetry &
       const resRedis = await serviceWithRedis.deployAiModelVersion(modelId, versionId);
       assert.equal(
         resRedis.aiRuntimeSync.status,
-        AI_MODEL_DEPLOY_SYNC_STATUS.EVENT_PUBLISHED,
+        AI_MODEL_DEPLOY_SYNC_STATUS.DEFERRED_POLL,
       );
       assert.equal(resRedis.aiRuntimeSync.channel, AI_MODEL_DEPLOY_SYNC_CHANNEL.REDIS);
-      assert.equal(resRedis.aiRuntimeSync.synced, true);
+      assert.equal(resRedis.aiRuntimeSync.synced, false);
 
       const offlineNotifier = new DefaultAiModelDeployNotifier({
         serviceUrl: "http://127.0.0.1:59998",
@@ -797,7 +839,7 @@ describe("Issue #5: AI p95LatencyMs, e2eAlertLatencyMs, Internal M2M Telemetry &
       assert.ok(
         [
           AI_MODEL_DEPLOY_SYNC_STATUS.SYNCED,
-          AI_MODEL_DEPLOY_SYNC_STATUS.EVENT_PUBLISHED,
+          AI_MODEL_DEPLOY_SYNC_STATUS.DEFERRED_POLL,
           AI_MODEL_DEPLOY_SYNC_STATUS.FAILED,
           AI_MODEL_DEPLOY_SYNC_STATUS.SKIPPED,
         ].includes(deployRes.body.data.aiRuntimeSync.status),

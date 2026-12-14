@@ -111,7 +111,9 @@ function isRunningInTestEnvironment(): boolean {
   return (
     process.env.NODE_ENV === "test" ||
     Boolean(process.env.NODE_TEST_CONTEXT) ||
-    process.argv.some((arg) => arg.includes("test"))
+    process.argv.some((arg) =>
+      /(?:^|[\\/])(?:vitest|jest|mocha)(?:\b|$)|^--test$/i.test(arg),
+    )
   );
 }
 
@@ -196,6 +198,7 @@ export class DefaultAiModelDeployNotifier implements AiModelDeployNotifier {
       host: envConfig.redis.host,
       port: envConfig.redis.port,
       password: envConfig.redis.password,
+      ...(envConfig.redis.tls ? { tls: {} } : {}),
       lazyConnect: true,
       connectTimeout: Math.min(this.timeoutMs, 1500),
       maxRetriesPerRequest: 1,
@@ -393,15 +396,15 @@ export class DefaultAiModelDeployNotifier implements AiModelDeployNotifier {
 
     if (redisPublished) {
       return {
-        status: AI_MODEL_DEPLOY_SYNC_STATUS.EVENT_PUBLISHED,
+        status: AI_MODEL_DEPLOY_SYNC_STATUS.DEFERRED_POLL,
         channel: AI_MODEL_DEPLOY_SYNC_CHANNEL.REDIS,
-        synced: true,
+        synced: false,
         eventName: payload.eventName,
         targetUrl,
         httpStatus,
         redisPublished: true,
         syncedAt,
-        message: `Published model deploy event via Redis fallback (${httpRes.error || `HTTP ${httpStatus}`})`,
+        message: `Published model deploy event to Redis while awaiting AI Service poll (${httpRes.error || `HTTP ${httpStatus}`})`,
       };
     }
 
@@ -647,8 +650,27 @@ export class ReportingService {
       callOptions,
     );
 
-    // 3. Lấy Active AI Model từ CSDL nội bộ
-    const activeModelPromise = this.repository.findActiveModelDetails();
+    // 3. Lấy Active AI Model từ CSDL nội bộ (lọc telemetry theo camera thuộc công trường từ callOptions/CSDL cục bộ, không bắn thêm HTTP sang Camera Service)
+    const activeModelPromise = (async () => {
+      if (cameraSiteScope) {
+        if (Array.isArray(callOptions?.siteCameraIds)) {
+          return this.repository.findActiveModelDetails(callOptions.siteCameraIds);
+        }
+        const siteIds = Array.isArray(cameraSiteScope)
+          ? cameraSiteScope
+          : [cameraSiteScope];
+        if (typeof (this.repository as any).findCameraIdsBySiteId === "function") {
+          const lists = await Promise.all(
+            siteIds.map((sid) => (this.repository as any).findCameraIdsBySiteId(sid)),
+          );
+          const localCameraIds = Array.from(new Set(lists.flat())) as string[];
+          if (localCameraIds.length > 0) {
+            return this.repository.findActiveModelDetails(localCameraIds);
+          }
+        }
+      }
+      return this.repository.findActiveModelDetails();
+    })();
 
     const [summary, cameraStatus, activeModel] = await Promise.all([
       summaryPromise,
@@ -1186,12 +1208,15 @@ export class ReportingService {
           return Array.from(new Set(historicalIds.flat()));
         }
 
-        // Only fall back to public /api/v1/cameras during rolling deploy when internal route does not exist yet
-        if (m2mRes.status === 404) {
+        // Fallback sang public /api/v1/cameras khi route nội bộ chưa sẵn sàng hoặc lỗi 5xx nhưng vẫn có authHeader
+        if (m2mRes.status === 404 || ((m2mRes.status ?? 0) >= 500 && Boolean(callOptions?.authHeader))) {
           shouldFallbackToPublicCameras = true;
         }
       } catch {
-        // Network error talking to Camera Service: fall back to report_statistics
+        // Network error talking to Camera Service: thử fallback public nếu có authHeader, ngược lại fallback report_statistics
+        if (callOptions?.authHeader) {
+          shouldFallbackToPublicCameras = true;
+        }
       }
     }
 
@@ -1315,9 +1340,83 @@ export class ReportingService {
     return this.repository.getAiPerformanceStats(scopedFilter);
   }
 
+  private async verifyCameraExists(
+    cameraId: string,
+    callOptions?: ReportingCallOptions,
+  ): Promise<void> {
+    const internalToken = envConfig.internalService?.token?.trim() || "";
+    const baseInternalHeaders: Record<string, string> = {};
+    if (callOptions?.requestId) {
+      baseInternalHeaders[GATEWAY_HEADERS.REQUEST_ID] = callOptions.requestId;
+    }
+
+    if (internalToken) {
+      const m2mUrl = `${envConfig.camera.serviceUrl}/api/v1/cameras/internal/lookup?id=${encodeURIComponent(cameraId)}`;
+      const res = await fetchInternalService<any>(m2mUrl, {
+        headers: {
+          ...baseInternalHeaders,
+          [GATEWAY_HEADERS.INTERNAL_SERVICE_TOKEN]: internalToken,
+        },
+        timeoutMs: 3000,
+      }).catch(() => ({ ok: false, status: 503 }));
+
+      if (res.ok) return;
+      if (res.status === 404) {
+        throw new AppError(
+          "Không tìm thấy camera để ghi nhận telemetry AI",
+          404,
+          ERROR_CODE.CAMERA_NOT_FOUND,
+        );
+      }
+      if (res.status !== 404 && !callOptions?.authHeader) {
+        throw new AppError(
+          "Không thể xác thực thông tin camera lúc này",
+          503,
+          ERROR_CODE.SERVICE_UNAVAILABLE,
+        );
+      }
+    }
+
+    if (callOptions?.authHeader) {
+      const publicUrl = `${envConfig.camera.serviceUrl}/api/v1/cameras/${encodeURIComponent(cameraId)}`;
+      const pubRes = await fetchInternalService<any>(publicUrl, {
+        headers: {
+          ...baseInternalHeaders,
+          Authorization: callOptions.authHeader,
+          ...(internalToken
+            ? { [GATEWAY_HEADERS.INTERNAL_SERVICE_TOKEN]: internalToken }
+            : {}),
+        },
+        timeoutMs: 3000,
+      }).catch(() => ({ ok: false, status: 503 }));
+
+      if (pubRes.ok) return;
+      if (pubRes.status === 404) {
+        throw new AppError(
+          "Không tìm thấy camera để ghi nhận telemetry AI",
+          404,
+          ERROR_CODE.CAMERA_NOT_FOUND,
+        );
+      }
+    }
+
+    throw new AppError(
+      "Không thể xác thực thông tin camera lúc này",
+      503,
+      ERROR_CODE.SERVICE_UNAVAILABLE,
+    );
+  }
+
   async recordAiPerformance(
     dto: RecordAiPerformanceDto,
+    options?: {
+      validateCameraExists?: boolean;
+      callOptions?: ReportingCallOptions;
+    },
   ): Promise<AiPerformanceStatDto> {
+    if (options?.validateCameraExists) {
+      await this.verifyCameraExists(dto.cameraId, options.callOptions);
+    }
     if (dto.modelVersionId) {
       const version = await this.repository.findAiModelVersionById(
         dto.modelVersionId,
@@ -2484,6 +2583,13 @@ export class ReportingService {
         ERROR_CODE.AI_MODEL_NOT_FOUND,
       );
     }
+    if (model.status && model.status !== AI_MODEL_STATUS.ACTIVE) {
+      throw new AppError(
+        "Không thể tạo phiên bản cho mô hình AI đã bị vô hiệu hóa hoặc ngừng sử dụng",
+        400,
+        ERROR_CODE.VALIDATION_ERROR,
+      );
+    }
 
     const existingVersion =
       await this.repository.findAiModelVersionByModelAndVersion(
@@ -2634,7 +2740,11 @@ export class ReportingService {
   async getAiModelVersionById(versionId: string): Promise<AiModelVersionDto> {
     const v = await this.repository.findAiModelVersionById(versionId);
     if (!v) {
-      throw new AppError("Không tìm thấy phiên bản mô hình AI", 404, ERROR_CODE.NOT_FOUND);
+      throw new AppError(
+        "Không tìm thấy phiên bản mô hình AI",
+        404,
+        ERROR_CODE.AI_MODEL_VERSION_NOT_FOUND,
+      );
     }
     return v;
   }
@@ -2645,7 +2755,11 @@ export class ReportingService {
   }): Promise<AiModelVersionDto> {
     const v = await this.repository.findActiveDeployedModelVersion(filter);
     if (!v) {
-      throw new AppError("Chưa có phiên bản mô hình AI nào được triển khai", 404, ERROR_CODE.NOT_FOUND);
+      throw new AppError(
+        "Chưa có phiên bản mô hình AI nào được triển khai",
+        404,
+        ERROR_CODE.AI_MODEL_VERSION_NOT_FOUND,
+      );
     }
     return v;
   }

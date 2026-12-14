@@ -1,7 +1,33 @@
+import crypto from "node:crypto";
 import { Request, Response, NextFunction } from "express";
 import IORedis from "ioredis";
 import { ERROR_CODE } from "../common/errors/error-code";
 import { envConfig } from "../config/env.config";
+
+function isRunningInTestEnvironment(): boolean {
+  return (
+    process.env.NODE_ENV === "test" ||
+    Boolean(process.env.NODE_TEST_CONTEXT) ||
+    process.argv.some((arg) =>
+      /(?:^|[\\/])(?:vitest|jest|mocha)(?:\b|$)|^--test$/i.test(arg),
+    )
+  );
+}
+
+function hasValidInternalServiceTokenHeader(req: Request): boolean {
+  const expected = envConfig.internalService?.token?.trim();
+  const rawProvided = req.headers?.["x-internal-service-token"];
+  const provided =
+    typeof rawProvided === "string"
+      ? rawProvided.trim()
+      : Array.isArray(rawProvided)
+        ? String(rawProvided[0] || "").trim()
+        : "";
+  if (!expected || !provided) return false;
+  const expectedDigest = crypto.createHash("sha256").update(expected).digest();
+  const providedDigest = crypto.createHash("sha256").update(provided).digest();
+  return crypto.timingSafeEqual(expectedDigest, providedDigest);
+}
 
 export interface RateLimitOptions {
   windowMs?: number;
@@ -19,12 +45,7 @@ let isRedisConnected = false;
 
 export function getSharedRateLimitRedisClient(): IORedis | null {
   // Tuyệt đối không mở kết nối Redis trong test hoặc khi Redis bị tắt
-  if (
-    process.env.NODE_ENV === "test" ||
-    Boolean(process.env.NODE_TEST_CONTEXT) ||
-    process.argv.some((arg) => arg.includes("test")) ||
-    !envConfig.redis.enabled
-  ) {
+  if (isRunningInTestEnvironment() || !envConfig.redis.enabled) {
     return null;
   }
   if (!sharedRedisClient) {
@@ -285,8 +306,7 @@ export const rateLimitMiddleware = createRateLimiter({
   maxRequests: envConfig.rateLimit.maxRequests,
   message: "Too many requests, please try again later",
   skip: (req) =>
-    req.path.startsWith("/internal/") &&
-    Boolean(req.headers?.["x-internal-service-token"]),
+    req.path.startsWith("/internal/") && hasValidInternalServiceTokenHeader(req),
 });
 
 /**

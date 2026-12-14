@@ -91,6 +91,8 @@ export interface AiPerformanceFilterDto {
   siteIds?: string[];
   cameraId?: string;
   cameraIds?: string[];
+  modelId?: string;
+  modelVersionId?: string;
   startDate?: string;
   endDate?: string;
 }
@@ -164,8 +166,8 @@ export interface CameraStatusSummaryDto {
 export interface ActiveModelSummaryDto {
   name: string;
   version: string;
-  latencyMs: number;
-  fps: number;
+  latencyMs: number | null;
+  fps: number | null;
 }
 
 export interface DashboardKpiDto {
@@ -173,7 +175,7 @@ export interface DashboardKpiDto {
   pendingReview: number;
   complianceRate: number;
   cameraStatus: CameraStatusSummaryDto;
-  activeModel: ActiveModelSummaryDto;
+  activeModel: ActiveModelSummaryDto | null;
 }
 
 export interface DashboardKpiFilterDto extends DashboardFilterDto {}
@@ -248,6 +250,7 @@ export interface AiPerformanceStatDto {
   maxLatencyMs: number;
   p95LatencyMs?: number | null;
   e2eAlertLatencyMs?: number | null;
+  e2eAlertCount?: number;
   totalFrames: string;
 }
 
@@ -259,6 +262,7 @@ export interface RecordAiPerformanceDto {
   latencyMs: number;
   p95LatencyMs?: number;
   e2eAlertLatencyMs?: number;
+  e2eAlertCount?: number;
   frameCount?: number;
 }
 
@@ -407,6 +411,16 @@ export interface AiModelVersionDto {
   metrics?: Record<string, any> | null;
   deployedAt?: string | null;
   createdAt: string;
+  modelName?: string;
+  modelCode?: string;
+  modelType?: string;
+  model?: {
+    id: string;
+    name: string;
+    code: string;
+    modelType: string;
+    status: string;
+  };
 }
 
 export interface AiModelDeploySyncResultDto {

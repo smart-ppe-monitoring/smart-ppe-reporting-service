@@ -242,6 +242,11 @@ export const aiPerformanceFilterSchema = z
   .object({
     siteId: z.string().uuid("siteId phải đúng định dạng UUID").optional(),
     cameraId: z.string().uuid("cameraId phải đúng định dạng UUID").optional(),
+    modelId: z.string().uuid("modelId phải đúng định dạng UUID").optional(),
+    modelVersionId: z
+      .string()
+      .uuid("modelVersionId phải đúng định dạng UUID")
+      .optional(),
     startDate: z
       .string()
       .regex(dateRegex, "startDate phải theo định dạng YYYY-MM-DD")
@@ -308,6 +313,12 @@ export const recordAiPerformanceSchema = z.object({
       AI_TELEMETRY_LIMITS.MAX_E2E_ALERT_LATENCY_MS,
       "e2eAlertLatencyMs không được vượt quá 60.000ms",
     )
+    .optional(),
+  e2eAlertCount: z.coerce
+    .number()
+    .int("e2eAlertCount phải là số nguyên")
+    .positive("e2eAlertCount phải là số nguyên dương")
+    .max(100_000, "e2eAlertCount không được vượt quá 100.000 mỗi lần gửi")
     .optional(),
   frameCount: z.coerce
     .number()
@@ -480,19 +491,21 @@ export const createAiModelSchema = z.object({
 });
 
 export const modelPathRegex =
-  /^(s3:\/\/[a-zA-Z0-9_-]+\/|models\/)(?!.*\.\.)[a-zA-Z0-9._\/-]+\.(pt|onnx|engine|tflite|bin)$/i;
+  /^models\/(?!.*\.\.)[a-zA-Z0-9._\/-]+\.(pt|onnx)$/i;
 
 export const createAiModelVersionSchema = z.object({
   version: z
     .string()
-    .regex(semverRegex, "Phiên bản phải theo chuẩn SemVer (ví dụ: 1.0.0)"),
+    .trim()
+    .regex(semverRegex, "Phiên bản phải theo chuẩn SemVer (ví dụ: 1.0.0)")
+    .transform((v) => v.replace(/^v/i, "")),
   modelPath: z
     .string()
     .trim()
     .max(500)
     .regex(
       modelPathRegex,
-      "modelPath phải là đường dẫn lưu trữ hợp lệ (ví dụ: s3://ppe-models/... hoặc models/...) và kết thúc bằng .pt, .onnx, .engine, .tflite hoặc .bin",
+      "modelPath phải nằm trong thư mục cục bộ models/... và kết thúc bằng .pt hoặc .onnx",
     )
     .optional(),
   framework: z.string().trim().max(50).default("PyTorch"),

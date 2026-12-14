@@ -21,6 +21,7 @@ import {
   uuidParamSchema,
   modelVersionParamSchema,
   activeModelVersionQuerySchema,
+  listPaginationQuerySchema,
   versionIdParamSchema,
 } from "./reporting.validation";
 import { z } from "zod";
@@ -591,6 +592,7 @@ export function registerReportingOpenApi(): void {
     tags: ["AI Models"],
     summary: "Danh sách các mô hình AI và các phiên bản đã đăng ký",
     security: [{ BearerAuth: [] }],
+    request: { query: listPaginationQuerySchema },
     responses: {
       200: {
         description: "Lấy danh sách mô hình AI thành công",

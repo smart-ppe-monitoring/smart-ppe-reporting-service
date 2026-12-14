@@ -162,14 +162,14 @@ describe("GRP-P2-02 Reporting Service Hardening", () => {
     assert.equal(modelsPage.meta.totalPages, 3);
   });
 
-  it("deployAiModelVersion acquires FOR UPDATE lock on ai_models and rejects INACTIVE models", async () => {
+  it("deployAiModelVersion acquires FOR UPDATE lock across same modelType and archives peer deployed versions", async () => {
     const queries: string[] = [];
     const inactivePrisma = {
       $transaction: async (fn: any) =>
         fn({
           $queryRaw: async (strings: TemplateStringsArray) => {
             queries.push(strings.join("?"));
-            return [{ id: "m1", status: AI_MODEL_STATUS.DEPRECATED }];
+            return [{ id: "m1", status: AI_MODEL_STATUS.DEPRECATED, modelType: "OBJECT_DETECTION" }];
           },
         }),
     } as any;
@@ -180,7 +180,7 @@ describe("GRP-P2-02 Reporting Service Hardening", () => {
       (err: any) =>
         err instanceof AppError &&
         err.statusCode === 400 &&
-        err.code === ERROR_CODE.BAD_REQUEST,
+        err.code === ERROR_CODE.VALIDATION_ERROR,
     );
     assert.match(queries[0], /FOR UPDATE/);
 
@@ -188,7 +188,10 @@ describe("GRP-P2-02 Reporting Service Hardening", () => {
     const activePrisma = {
       $transaction: async (fn: any) =>
         fn({
-          $queryRaw: async () => [{ id: "m1", status: AI_MODEL_STATUS.ACTIVE }],
+          $queryRaw: async () => [
+            { id: "m0", status: AI_MODEL_STATUS.ACTIVE, modelType: "OBJECT_DETECTION" },
+            { id: "m1", status: AI_MODEL_STATUS.ACTIVE, modelType: "OBJECT_DETECTION" },
+          ],
           aiModelVersion: {
             findFirst: async () => ({
               id: "v2",
@@ -219,9 +222,9 @@ describe("GRP-P2-02 Reporting Service Hardening", () => {
     const deployed = await activeRepo.deployAiModelVersion("m1", "v2");
     assert.equal(deployed.status, AI_MODEL_VERSION_STATUS.DEPLOYED);
     assert.deepStrictEqual(updateManyWhere, {
-      modelId: "m1",
       status: AI_MODEL_VERSION_STATUS.DEPLOYED,
       id: { not: "v2" },
+      model: { modelType: "OBJECT_DETECTION" },
     });
   });
 
