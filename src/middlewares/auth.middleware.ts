@@ -6,6 +6,7 @@ import { ERROR_CODE } from "../common/errors/error-code";
 import { JWT_PURPOSE, JWT_ALGORITHM } from "../common/constants/jwt.constant";
 import { isUuid } from "../common/helpers/uuid.helper";
 import { defaultJwksResolver } from "../common/helpers/jwks.helper";
+import { isTokenRevoked } from "../common/helpers/token-revocation.helper";
 
 export function extractTokenFromRequest(req: Request): string | undefined {
   // SEC-28: Ưu tiên header Authorization: Bearer tường minh trước cookie ambient
@@ -157,6 +158,24 @@ export async function authMiddleware(
           "Token không hợp lệ: định danh người dùng phải là UUID chuẩn",
           401,
           ERROR_CODE.UNAUTHORIZED,
+        ),
+      );
+      return;
+    }
+
+    // Immediate Redis revocation check (fail-open if Redis unavailable)
+    if (
+      await isTokenRevoked({
+        userId: rawUserId,
+        roleId: payload.roleId,
+        iat: payload.iat,
+      })
+    ) {
+      next(
+        new AppError(
+          "Phiên đăng nhập hoặc quyền hạn đã bị thu hồi",
+          401,
+          ERROR_CODE.TOKEN_REVOKED,
         ),
       );
       return;
