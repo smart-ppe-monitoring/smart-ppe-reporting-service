@@ -892,7 +892,27 @@ export class ReportingService {
   ): Promise<Array<{ id: string; name: string }>> {
     const headers = this.buildServiceHttpHeaders(callOptions);
     if (!headers["Authorization"]) {
-      return [];
+      if (!headers[GATEWAY_HEADERS.INTERNAL_SERVICE_TOKEN]) {
+        return [];
+      }
+      const internalRes = await fetchInternalService<any>(
+        `${envConfig.site.serviceUrl}/api/v1/sites/internal/catalog`,
+        { headers, timeoutMs: 3000 },
+      ).catch(() => null);
+      if (!internalRes?.ok || !internalRes.data) {
+        return [];
+      }
+      const internalRows = Array.isArray(internalRes.data)
+        ? internalRes.data
+        : Array.isArray(internalRes.data.data)
+          ? internalRes.data.data
+          : [];
+      return internalRows
+        .filter((row: any) => row?.id)
+        .map((row: any) => ({
+          id: String(row.id),
+          name: String(row.name || row.code || row.id),
+        }));
     }
     const items: Array<{ id: string; name: string }> = [];
     let page = 1;
@@ -1596,6 +1616,96 @@ export class ReportingService {
     });
 
     return incidentStat;
+  }
+
+  async aggregateInternalDailyStats(
+    input?: { siteId?: string; statDate?: string },
+    callOptions?: ReportingCallOptions,
+  ): Promise<{
+    statDate: string;
+    totalSites: number;
+    aggregatedCount: number;
+    skippedCount: number;
+    failedCount: number;
+    aggregatedSites: string[];
+    skippedSites: string[];
+    failedSites: Array<{ siteId: string; error: string }>;
+  }> {
+    const statDate =
+      input?.statDate?.trim() ||
+      formatVietnamDate(new Date(Date.now() - 24 * 60 * 60 * 1000), "YYYY-MM-DD");
+
+    let targetSiteIds: string[] = [];
+    if (input?.siteId) {
+      targetSiteIds = [input.siteId];
+    } else {
+      const catalog = await this.fetchAllSitesCatalog(callOptions);
+      targetSiteIds = catalog.map((site) => site.id).filter(Boolean);
+      if (
+        targetSiteIds.length === 0 &&
+        typeof (reportingPrisma as any)?.incidentStatistic?.findMany === "function"
+      ) {
+        const distinctRows = await (reportingPrisma as any).incidentStatistic
+          .findMany({
+            distinct: ["siteId"],
+            select: { siteId: true },
+            take: 500,
+          })
+          .catch(() => []);
+        targetSiteIds = (distinctRows || [])
+          .map((row: any) => row?.siteId)
+          .filter((id: unknown): id is string => typeof id === "string" && id.length > 0);
+      }
+    }
+
+    const aggregatedSites: string[] = [];
+    const skippedSites: string[] = [];
+    const failedSites: Array<{ siteId: string; error: string }> = [];
+
+    for (const siteId of targetSiteIds) {
+      try {
+        await this.aggregateDailyStats(
+          { siteId, statDate },
+          {
+            actorRole: ROLES.ADMIN,
+            callOptions,
+          },
+        );
+        aggregatedSites.push(siteId);
+      } catch (err: any) {
+        if (
+          err instanceof AppError &&
+          err.statusCode === 409 &&
+          err.code === ERROR_CODE.DUPLICATE_ENTRY
+        ) {
+          skippedSites.push(siteId);
+          continue;
+        }
+        failedSites.push({
+          siteId,
+          error: err?.message || "Failed to aggregate site statistics",
+        });
+      }
+    }
+
+    if (targetSiteIds.length > 0 && failedSites.length === targetSiteIds.length) {
+      throw new AppError(
+        `Không thể tổng hợp thống kê ngày ${statDate} cho toàn bộ ${targetSiteIds.length} công trường`,
+        502,
+        ERROR_CODE.BAD_GATEWAY,
+      );
+    }
+
+    return {
+      statDate,
+      totalSites: targetSiteIds.length,
+      aggregatedCount: aggregatedSites.length,
+      skippedCount: skippedSites.length,
+      failedCount: failedSites.length,
+      aggregatedSites,
+      skippedSites,
+      failedSites,
+    };
   }
 
   // ── 3.1 Violation Event Ingestion Pipeline (SEC-36) ─────────────────────────

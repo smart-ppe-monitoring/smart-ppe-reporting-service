@@ -339,6 +339,15 @@ export const aggregateDailySchema = z.object({
   ),
 });
 
+export const internalAggregateDailySchema = z.object({
+  siteId: z.string().uuid("siteId phải đúng định dạng UUID").optional(),
+  statDate: z
+    .string()
+    .regex(dateRegex, "statDate phải theo định dạng YYYY-MM-DD")
+    .refine(isValidCalendarDate, "statDate phải là ngày hợp lệ trên lịch")
+    .optional(),
+});
+
 // ── 2. Report Templates & Generations Schemas ─────────────────────────────────
 
 export const createReportTemplateSchema = z.object({

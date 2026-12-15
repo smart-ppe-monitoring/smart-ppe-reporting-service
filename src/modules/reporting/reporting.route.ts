@@ -25,6 +25,7 @@ import {
   aiPerformanceFilterSchema,
   recordAiPerformanceSchema,
   aggregateDailySchema,
+  internalAggregateDailySchema,
   createReportTemplateSchema,
   updateReportTemplateSchema,
   generateReportSchema,
@@ -68,6 +69,20 @@ statisticRouter.post(
   requireInternalServiceToken,
   validate(ingestStatisticEventSchema, "body"),
   controller.ingestStatisticEvent,
+);
+
+statisticRouter.get(
+  "/internal/summary",
+  requireInternalServiceToken,
+  validate(dashboardFilterSchema, "query"),
+  controller.getInternalDashboardSummary,
+);
+
+statisticRouter.post(
+  "/internal/aggregate-daily",
+  requireInternalServiceToken,
+  validate(internalAggregateDailySchema, "body"),
+  controller.aggregateInternalDaily,
 );
 
 statisticRouter.use(authMiddleware);

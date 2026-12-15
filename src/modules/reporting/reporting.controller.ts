@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { ReportingService, AuditLogger } from "./reporting.service";
+import { ROLES } from "../../common/constants/role.constant";
 import {
   STATISTIC_GROUP_BY,
   StatisticGroupBy,
@@ -117,6 +118,26 @@ export class ReportingController {
       const summary = await this.service.getDashboardSummary(
         req.query,
         req.user,
+        this.extractCallOptions(req),
+      );
+      return res.status(200).json({
+        success: true,
+        data: summary,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+  getInternalDashboardSummary = async (
+    req: Request<unknown, unknown, unknown, DashboardFilterDto>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const summary = await this.service.getDashboardSummary(
+        req.query,
+        { role: ROLES.ADMIN },
         this.extractCallOptions(req),
       );
       return res.status(200).json({
@@ -323,6 +344,26 @@ export class ReportingController {
       return res.status(200).json({
         success: true,
         message: "Daily rollup statistics aggregated successfully",
+        data: result,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+  aggregateInternalDaily = async (
+    req: Request<unknown, unknown, { siteId?: string; statDate?: string }>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const result = await this.service.aggregateInternalDailyStats(
+        req.body,
+        this.extractCallOptions(req),
+      );
+      return res.status(200).json({
+        success: true,
+        message: "Internal daily rollup statistics aggregated successfully",
         data: result,
       });
     } catch (error) {
