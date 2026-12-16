@@ -46,8 +46,6 @@ export async function fetchInternalService<T = any>(
       signal: controller.signal,
     });
 
-    clearTimeout(timer);
-
     const contentType = response.headers.get("content-type") || "";
     let parsedData: any = null;
     let parsedMeta: any = undefined;
@@ -79,7 +77,6 @@ export async function fetchInternalService<T = any>(
       ...(parsedMeta !== undefined ? { meta: parsedMeta } : {}),
     };
   } catch (err: any) {
-    clearTimeout(timer);
     const isTimeout = err.name === "AbortError";
     return {
       ok: false,
@@ -88,6 +85,8 @@ export async function fetchInternalService<T = any>(
         ? `Request timed out after ${timeoutMs}ms`
         : err.message || "Network request failed",
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -15,6 +15,11 @@ let _reportingPrisma: ReportingPrismaClient | null = null;
 export function getReportingPrisma(): ReportingPrismaClient {
   if (!_reportingPrisma) {
     _reportingPrisma = new ReportingPrismaClient({
+      datasources: {
+        db: {
+          url: envConfig.database.url,
+        },
+      },
       log:
         envConfig.nodeEnv === "development"
           ? ["query", "error", "warn"]

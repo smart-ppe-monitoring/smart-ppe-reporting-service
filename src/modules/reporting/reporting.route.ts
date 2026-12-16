@@ -43,8 +43,10 @@ import {
 } from "./reporting.validation";
 
 export const statisticRouter = Router();
+export const statisticInternalRouter = Router();
 export const reportRouter = Router();
 export const aiModelRouter = Router();
+export const aiModelInternalRouter = Router();
 
 const controller = new ReportingController();
 
@@ -55,6 +57,32 @@ const telemetryWriteRateLimitMiddleware = createRateLimiter({
 });
 
 // ── 1. Statistics & Dashboard Routes (/api/v1/statistics) ────────────────────
+
+// Dedicated Internal M2M router (mounted outside requireGatewayOrigin)
+statisticInternalRouter.post(
+  "/record-ai-performance",
+  requireInternalServiceToken,
+  validate(recordAiPerformanceSchema, "body"),
+  controller.recordInternalAiPerformance,
+);
+statisticInternalRouter.post(
+  "/ingest-event",
+  requireInternalServiceToken,
+  validate(ingestStatisticEventSchema, "body"),
+  controller.ingestStatisticEvent,
+);
+statisticInternalRouter.get(
+  "/summary",
+  requireInternalServiceToken,
+  validate(dashboardFilterSchema, "query"),
+  controller.getInternalDashboardSummary,
+);
+statisticInternalRouter.post(
+  "/aggregate-daily",
+  requireInternalServiceToken,
+  validate(internalAggregateDailySchema, "body"),
+  controller.aggregateInternalDaily,
+);
 
 // Internal M2M endpoints (phải đặt trước authMiddleware)
 statisticRouter.post(
@@ -268,6 +296,19 @@ reportRouter.get(
 );
 
 // ── 3. AI Models & Governance Routes (/api/v1/ai-models) ─────────────────────
+
+aiModelInternalRouter.get(
+  "/active-version",
+  requireInternalServiceToken,
+  validate(activeModelVersionQuerySchema, "query"),
+  controller.getActiveModelVersion,
+);
+aiModelInternalRouter.get(
+  "/versions/:versionId",
+  requireInternalServiceToken,
+  validate(versionIdParamSchema, "params"),
+  controller.getAiModelVersionById,
+);
 
 // Internal M2M endpoints cho Site Service / AI Service (phải đặt trước authMiddleware)
 aiModelRouter.get(

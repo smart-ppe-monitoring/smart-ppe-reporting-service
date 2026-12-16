@@ -457,7 +457,7 @@ export const reportHistoryCountsQuerySchema = z.object({
 });
 
 export const reportHistoryQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   siteId: z.string().uuid().optional(),
   reportType: z
@@ -595,7 +595,7 @@ const emptyStringToUndefined = (val: unknown) =>
 export const listPaginationQuerySchema = z.object({
   page: z.preprocess(
     emptyStringToUndefined,
-    z.coerce.number().int().min(1).default(1),
+    z.coerce.number().int().min(1).max(10000).default(1),
   ),
   limit: z.preprocess(
     emptyStringToUndefined,

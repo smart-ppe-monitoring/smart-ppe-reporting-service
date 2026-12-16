@@ -76,7 +76,7 @@ export class ReportingController {
   }
 
   private extractUserSiteIds(req: {
-    user?: { siteIds?: string[]; siteId?: string };
+    user?: { siteIds?: string[]; siteId?: string | null };
   }): string[] | undefined {
     if (!req.user) return undefined;
     const siteIds = Array.isArray(req.user.siteIds) ? req.user.siteIds : [];
@@ -336,7 +336,7 @@ export class ReportingController {
         actorId: req.user?.id,
         actorRole: req.user?.role,
         actorSiteIds: this.extractUserSiteIds(req),
-        actorSiteId: req.user?.siteId,
+        actorSiteId: req.user?.siteId ?? undefined,
         ipAddress: req.ip,
         userAgent: req.get("user-agent"),
         callOptions: this.extractCallOptions(req),
@@ -502,7 +502,7 @@ export class ReportingController {
         actorId: req.user?.id,
         actorRole: req.user?.role,
         actorSiteIds: this.extractUserSiteIds(req),
-        actorSiteId: req.user?.siteId,
+        actorSiteId: req.user?.siteId ?? undefined,
         ipAddress: req.ip,
         userAgent: req.get("user-agent"),
         callOptions: this.extractCallOptions(req),

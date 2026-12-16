@@ -6,7 +6,13 @@ import { ERROR_CODE } from "../common/errors/error-code";
 import { JWT_PURPOSE, JWT_ALGORITHM } from "../common/constants/jwt.constant";
 import { isUuid } from "../common/helpers/uuid.helper";
 import { defaultJwksResolver } from "../common/helpers/jwks.helper";
-import { isTokenRevoked } from "../common/helpers/token-revocation.helper";
+import {
+  isTokenRevoked,
+  registerRevocationRedisProvider,
+} from "../common/helpers/token-revocation.helper";
+import { getSharedRateLimitRedisClient } from "./rate-limit.middleware";
+
+registerRevocationRedisProvider(getSharedRateLimitRedisClient);
 
 export function extractTokenFromRequest(req: Request): string | undefined {
   // SEC-28: Ưu tiên header Authorization: Bearer tường minh trước cookie ambient
@@ -30,7 +36,7 @@ export async function authMiddleware(
   next: NextFunction,
 ): Promise<void> {
   // SEC-31: Chặn triệt để việc truyền token hoặc ticket xác thực qua URL query string trên API
-  if (req.query?.token || req.query?.ticket) {
+  if (req.query?.token || req.query?.ticket || req.query?.access_token) {
     next(
       new AppError(
         "Không được phép truyền token xác thực qua query string trên API thông thường để tránh rò rỉ qua log và browser history",
@@ -165,11 +171,14 @@ export async function authMiddleware(
 
     // Immediate Redis revocation check (fail-open if Redis unavailable)
     if (
-      await isTokenRevoked({
-        userId: rawUserId,
-        roleId: payload.roleId,
-        iat: payload.iat,
-      })
+      await isTokenRevoked(
+        {
+          userId: rawUserId,
+          roleId: payload.roleId,
+          iat: payload.iat,
+        },
+        getSharedRateLimitRedisClient(),
+      )
     ) {
       next(
         new AppError(

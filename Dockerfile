@@ -14,9 +14,7 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN pnpm exec prisma generate
-RUN pnpm build
-RUN pnpm prune --prod
+RUN pnpm exec prisma generate && pnpm build && pnpm prune --prod && pnpm exec prisma generate && mkdir -p /app/keys
 
 # ── Stage 3: runner ──
 FROM node:22-alpine AS runner
@@ -28,6 +26,7 @@ COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/keys ./keys
 COPY --from=builder /app/src/assets ./dist/assets
 COPY package.json ./
+RUN mkdir -p /app/keys && chown -R node:node /app/keys
 USER node
 
 EXPOSE 8894

@@ -334,3 +334,12 @@ export const authRateLimitMiddleware = createRateLimiter({
   maxRequests: envConfig.rateLimit.authMaxRequests,
   message: "Too many authentication attempts, please try again later",
 });
+
+/**
+ * Rate Limiter dành riêng cho các internal M2M endpoints (/internal/*)
+ */
+export const internalRateLimitMiddleware = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 1200,
+  message: "Internal service rate limit exceeded",
+});

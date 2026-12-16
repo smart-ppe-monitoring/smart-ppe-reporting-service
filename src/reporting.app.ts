@@ -9,10 +9,15 @@ import {
 } from "./middlewares/error.middleware";
 import {
   statisticRouter,
+  statisticInternalRouter,
   reportRouter,
   aiModelRouter,
+  aiModelInternalRouter,
 } from "./modules/reporting/reporting.route";
-import { rateLimitMiddleware } from "./middlewares/rate-limit.middleware";
+import {
+  rateLimitMiddleware,
+  internalRateLimitMiddleware,
+} from "./middlewares/rate-limit.middleware";
 import {
   requestIdMiddleware,
   requireGatewayOrigin,
@@ -173,6 +178,28 @@ if (envConfig.nodeEnv !== "production") {
   reportingApp.get("/openapi.json", (_req, res) => res.status(200).json(buildOpenApiSpec()));
   reportingApp.get("/api/v1/reports/openapi.json", (_req, res) => res.status(200).json(buildOpenApiSpec()));
 }
+
+// Internal M2M routers bypass requireGatewayOrigin (fail-closed via requireInternalServiceToken + Traefik block)
+reportingApp.use(
+  "/api/v1/statistics/internal",
+  internalRateLimitMiddleware,
+  statisticInternalRouter,
+);
+reportingApp.use(
+  "/statistics/internal",
+  internalRateLimitMiddleware,
+  statisticInternalRouter,
+);
+reportingApp.use(
+  "/api/v1/ai-models/internal",
+  internalRateLimitMiddleware,
+  aiModelInternalRouter,
+);
+reportingApp.use(
+  "/ai-models/internal",
+  internalRateLimitMiddleware,
+  aiModelInternalRouter,
+);
 
 // 3.2 Gateway Origin Guard (SEC-19)
 // Bảo vệ cổng nội bộ 8894 — chỉ chấp nhận request từ API Gateway tin cậy khi có GATEWAY_INTERNAL_SECRET

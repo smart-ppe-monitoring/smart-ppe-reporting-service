@@ -518,7 +518,7 @@ export class ReportingService {
 
   private readonly processedLifecycleEventIds = new Map<string, number>();
 
-  private isDuplicateLifecycleEvent(eventId?: string): boolean {
+  private hasProcessedLifecycleEvent(eventId?: string): boolean {
     if (!eventId) return false;
     const now = Date.now();
     const ttlMs = 24 * 60 * 60 * 1000;
@@ -526,6 +526,16 @@ export class ReportingService {
     if (prev !== undefined && now - prev < ttlMs) {
       return true;
     }
+    if (prev !== undefined) {
+      this.processedLifecycleEventIds.delete(eventId);
+    }
+    return false;
+  }
+
+  private markLifecycleEventProcessed(eventId?: string): void {
+    if (!eventId) return;
+    const now = Date.now();
+    const ttlMs = 24 * 60 * 60 * 1000;
     if (this.processedLifecycleEventIds.size >= 5000) {
       for (const [k, ts] of this.processedLifecycleEventIds.entries()) {
         if (now - ts >= ttlMs) {
@@ -541,12 +551,11 @@ export class ReportingService {
       }
     }
     this.processedLifecycleEventIds.set(eventId, now);
-    return false;
   }
 
   private assertSiteAccess(
     siteId: string,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
   ): void {
     if (!user || !user.role) {
       throw new AppError(
@@ -579,7 +588,7 @@ export class ReportingService {
 
   private resolveTenantSiteFilter<T extends { siteId?: string; siteIds?: string[] }>(
     filter: T,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
   ): T {
     if (!user || !user.role) {
       throw new AppError(
@@ -631,7 +640,7 @@ export class ReportingService {
 
   async getDashboardKpi(
     filter: DashboardKpiFilterDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
     callOptions?: ReportingCallOptions,
   ): Promise<DashboardKpiDto> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
@@ -824,7 +833,7 @@ export class ReportingService {
 
   async getDashboardSummary(
     filter: DashboardFilterDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
     callOptions?: ReportingCallOptions,
   ): Promise<StatisticsSummaryDto> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
@@ -833,7 +842,7 @@ export class ReportingService {
 
   async getHourlyRisk(
     filter: HourlyRiskFilterDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
     callOptions?: ReportingCallOptions,
   ): Promise<HourlyRiskResponseDto> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
@@ -842,7 +851,7 @@ export class ReportingService {
 
   async getViolationTrends(
     filter: TrendsFilterDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
     callOptions?: ReportingCallOptions,
   ): Promise<TrendItemDto[]> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
@@ -851,7 +860,7 @@ export class ReportingService {
 
   async getViolationDistribution(
     filter: DashboardFilterDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
     callOptions?: ReportingCallOptions,
   ): Promise<ViolationTypeStatDto[]> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
@@ -860,7 +869,7 @@ export class ReportingService {
 
   async getCameraRankings(
     filter: CameraStatsFilterDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
     callOptions?: ReportingCallOptions,
   ): Promise<CameraStatDto[]> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
@@ -1023,7 +1032,7 @@ export class ReportingService {
 
   async getSiteBreakdown(
     filter: DashboardFilterDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
     callOptions?: ReportingCallOptions,
   ): Promise<SiteSummaryItemDto[]> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
@@ -1069,7 +1078,7 @@ export class ReportingService {
 
   async getZoneBreakdown(
     filter: CameraStatsFilterDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
     callOptions?: ReportingCallOptions,
   ): Promise<ZoneStatDto[]> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
@@ -1322,7 +1331,7 @@ export class ReportingService {
 
   async getAiPerformanceMetrics(
     filter: AiPerformanceFilterDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
     callOptions?: ReportingCallOptions,
   ): Promise<AiPerformanceStatDto[]> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
@@ -1799,7 +1808,7 @@ export class ReportingService {
       typeof payload.eventId === "string" && payload.eventId.trim().length > 0
         ? payload.eventId.trim()
         : undefined;
-    if (this.isDuplicateLifecycleEvent(eventId)) {
+    if (this.hasProcessedLifecycleEvent(eventId)) {
       return { ingested: false, reason: "DUPLICATE_EVENT" };
     }
     const siteId =
@@ -1815,6 +1824,7 @@ export class ReportingService {
 
     if (eventType === EVENT_NAMES.PPE_VIOLATION_DETECTED) {
       await this.handleViolationDetectedEvent({ payload });
+      this.markLifecycleEventProcessed(eventId);
       return { ingested: true };
     }
 
@@ -1856,6 +1866,7 @@ export class ReportingService {
         falseAlarmCount: 0,
         increment: true,
       });
+      this.markLifecycleEventProcessed(eventId);
       return { ingested: true };
     }
 
@@ -1939,6 +1950,7 @@ export class ReportingService {
         falseAlarmCount,
         increment: true,
       });
+      this.markLifecycleEventProcessed(eventId);
       return { ingested: true };
     }
 
@@ -2065,7 +2077,7 @@ export class ReportingService {
   private async buildReportSnapshotData(
     report: ReportGenerationDto,
     callOptions?: ReportingCallOptions,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
   ): Promise<AggregatedReportDataDto> {
     if (typeof this.repository.getAggregatedReportData !== "function") {
       throw new AppError(
@@ -2248,7 +2260,7 @@ export class ReportingService {
 
   private getPermittedSites(user?: {
     siteIds?: string[];
-    siteId?: string;
+    siteId?: string | null;
   }): string[] {
     if (!user) return [];
     const combined = [
@@ -2297,7 +2309,7 @@ export class ReportingService {
 
   async listReportGenerations(
     query: ReportHistoryQueryDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
   ): Promise<PaginatedResultDto<ReportGenerationDto>> {
     const scopedQuery: ReportHistoryQueryDto = { ...query };
     delete scopedQuery.siteIds;
@@ -2335,7 +2347,7 @@ export class ReportingService {
 
   async getReportHistoryCounts(
     query: ReportHistoryCountsQueryDto,
-    user?: { role?: string; siteIds?: string[]; siteId?: string },
+    user?: { role?: string; siteIds?: string[]; siteId?: string | null },
   ): Promise<ReportHistoryCountsDto> {
     const scopedQuery: ReportHistoryCountsQueryDto = { ...query };
     delete scopedQuery.siteIds;
