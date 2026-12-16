@@ -23,6 +23,7 @@ WORKDIR /app
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
+COPY --from=builder /app/src/common/constants/reporting.constant.ts ./src/common/constants/reporting.constant.ts
 COPY --from=builder /app/keys ./keys
 COPY --from=builder /app/src/assets ./dist/assets
 COPY package.json ./
