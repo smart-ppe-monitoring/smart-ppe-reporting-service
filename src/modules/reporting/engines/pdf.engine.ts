@@ -117,7 +117,12 @@ export class PdfReportEngine {
       data.violationsBreakdown.forEach((item, index) => {
         violationRows.push([
           { text: String(index + 1), alignment: "center" },
-          { text: item.violationType },
+          {
+            text:
+              item.displayNameVi && item.displayNameVi !== item.violationType
+                ? `${item.displayNameVi} (${item.violationType})`
+                : item.violationType,
+          },
           { text: String(item.count), alignment: "right" },
           { text: `${item.percentage}%`, alignment: "right" },
           {

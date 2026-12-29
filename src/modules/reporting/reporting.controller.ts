@@ -21,6 +21,7 @@ import {
   ReportHistoryCountsQueryDto,
   CreateAiModelDto,
   CreateAiModelVersionDto,
+  UpdateAiModelVersionCapabilitiesDto,
   IngestStatisticEventDto,
 } from "./reporting.dto";
 
@@ -724,6 +725,32 @@ export class ReportingController {
         success: true,
         message: "AI Model version registered successfully",
         data: version,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+  updateAiModelVersionCapabilities = async (
+    req: Request<{ id: string; versionId: string }, unknown, UpdateAiModelVersionCapabilitiesDto>,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const updated = await this.service.updateAiModelVersionCapabilities(
+        req.params.id,
+        req.params.versionId,
+        req.body,
+        {
+          actorId: req.user?.id,
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+        },
+      );
+      return res.status(200).json({
+        success: true,
+        message: "Cập nhật năng lực mô hình AI thành công",
+        data: updated,
       });
     } catch (error) {
       return next(error);

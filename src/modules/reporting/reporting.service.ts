@@ -39,6 +39,7 @@ import {
   CreateAiModelDto,
   AiModelVersionDto,
   CreateAiModelVersionDto,
+  UpdateAiModelVersionCapabilitiesDto,
   AiModelDeploySyncResultDto,
   DeployedAiModelVersionDto,
   PaginatedResultDto,
@@ -68,6 +69,11 @@ import {
   INCIDENT_STATUS,
   VIOLATION_TYPE,
 } from "../../common/constants/incident.constant";
+import {
+  DEFAULT_MODEL_CAPABILITIES,
+  ModelCapabilityManifest,
+} from "../../common/constants/rule-catalog.constant";
+import { ruleCatalogClient } from "../../clients/rule-catalog.client";
 import { envConfig } from "../../config/env.config";
 import { fetchInternalService } from "../../common/helpers/http-client.helper";
 import { formatVietnamDate } from "../../common/helpers/date.helper";
@@ -837,7 +843,28 @@ export class ReportingService {
     callOptions?: ReportingCallOptions,
   ): Promise<StatisticsSummaryDto> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
-    return this.repository.getIncidentSummary(scopedFilter, callOptions);
+    const [summary, distribution] = await Promise.all([
+      this.repository.getIncidentSummary(scopedFilter, callOptions),
+      this.getViolationDistribution(filter, user, callOptions).catch(() => []),
+    ]);
+    const breakdown = distribution.map((item) => ({
+      category: item.category ?? "PPE",
+      code: item.violationType,
+      displayNameVi: item.displayNameVi ?? item.violationType,
+      displayNameEn: item.displayNameEn ?? item.violationType,
+      colorHex: item.colorHex ?? "#64748b",
+      icon: item.icon ?? "ShieldAlert",
+      count: item.count,
+      confirmedCount: 0,
+      resolvedCount: 0,
+      falseAlarmCount: 0,
+      percentage: item.percentage,
+      isArchived: Boolean(item.isArchived),
+    }));
+    return {
+      ...summary,
+      breakdown,
+    };
   }
 
   async getHourlyRisk(
@@ -864,7 +891,27 @@ export class ReportingService {
     callOptions?: ReportingCallOptions,
   ): Promise<ViolationTypeStatDto[]> {
     const scopedFilter = this.resolveTenantSiteFilter(filter, user);
-    return this.repository.getViolationBreakdown(scopedFilter, callOptions);
+    const [rows, catalogMap] = await Promise.all([
+      this.repository.getViolationBreakdown(scopedFilter, callOptions),
+      ruleCatalogClient.getCatalogMap().catch(() => new Map()),
+    ]);
+    return rows.map((row) => {
+      const code = row.violationType.trim().toUpperCase();
+      const meta = catalogMap.get(code);
+      return {
+        ...row,
+        category: meta?.category ?? (code === "RESTRICTED_AREA" ? "ZONE" : "PPE"),
+        displayNameVi:
+          meta?.displayNameVi ??
+          (code === "MULTI_VIOLATION" ? "Đa vi phạm" : code),
+        displayNameEn:
+          meta?.displayNameEn ??
+          (code === "MULTI_VIOLATION" ? "Multi-violation" : code),
+        colorHex: meta?.colorHex ?? "#64748b",
+        icon: meta?.icon ?? "ShieldAlert",
+        isArchived: meta?.isArchived ?? false,
+      };
+    });
   }
 
   async getCameraRankings(
@@ -1752,12 +1799,20 @@ export class ReportingService {
       this.resolveStatDateFromRaw(
         payload.timestamp ?? payload.detectedAt ?? new Date(),
       ) || new Date();
-    const violations = payload.violations || [
-      {
-        violationType: payload.violationType || VIOLATION_TYPE.NO_HELMET,
-        severity: payload.severity || payload.summary?.highestSeverity || "HIGH",
-      },
-    ];
+    const violations = Array.isArray(payload.violations)
+      ? payload.violations
+      : payload.violationType
+        ? [
+            {
+              violationType: payload.violationType,
+              severity:
+                payload.severity || payload.summary?.highestSeverity || "HIGH",
+            },
+          ]
+        : [];
+    if (violations.length === 0) {
+      return;
+    }
 
     for (const v of violations) {
       await this.repository.upsertReportStatistic({
@@ -2754,6 +2809,64 @@ export class ReportingService {
       }
       throw error;
     }
+  }
+
+  async updateAiModelVersionCapabilities(
+    modelId: string,
+    versionId: string,
+    dto: UpdateAiModelVersionCapabilitiesDto,
+    context?: { actorId?: string; ipAddress?: string; userAgent?: string },
+  ): Promise<AiModelVersionDto> {
+    const model = await this.repository.findAiModelById(modelId);
+    if (!model) {
+      throw new AppError(
+        "AI Model not found",
+        404,
+        ERROR_CODE.AI_MODEL_NOT_FOUND,
+      );
+    }
+
+    const existing = await this.repository.findAiModelVersionById(versionId);
+    if (!existing || existing.modelId !== modelId) {
+      throw new AppError(
+        "AI Model version not found",
+        404,
+        ERROR_CODE.AI_MODEL_VERSION_NOT_FOUND,
+      );
+    }
+
+    const normalized: ModelCapabilityManifest = {
+      modelFamily: dto.capabilities.modelFamily,
+      task: dto.capabilities.task,
+      supportedClasses: Array.from(
+        new Set(dto.capabilities.supportedClasses.map((c) => c.trim())),
+      ),
+      supportedRuleCodes: Array.from(
+        new Set(
+          dto.capabilities.supportedRuleCodes.map((c) => c.trim().toUpperCase()),
+        ),
+      ),
+    };
+
+    const updated = await this.repository.updateAiModelVersionCapabilities(
+      versionId,
+      normalized,
+    );
+
+    await this.logAudit({
+      actorId: context?.actorId,
+      action: AUDIT_ACTION.CREATE_AI_MODEL_VERSION,
+      targetType: AUDIT_TARGET_TYPE.PPE_AI_MODEL,
+      targetId: versionId,
+      details: { modelId, versionId, capabilities: normalized },
+      ipAddress: context?.ipAddress,
+      userAgent: context?.userAgent,
+    });
+
+    return {
+      ...updated,
+      capabilities: updated.capabilities ?? DEFAULT_MODEL_CAPABILITIES,
+    };
   }
 
   async deployAiModelVersion(

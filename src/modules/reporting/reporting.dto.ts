@@ -10,6 +10,10 @@ import {
   AiModelDeploySyncChannel,
   StatisticGroupBy,
 } from "../../common/constants/reporting.constant";
+import {
+  ModelCapabilityManifest,
+  RuleCategory,
+} from "../../common/constants/rule-catalog.constant";
 import { PaginationMeta } from "../../common/types/pagination.type";
 
 export interface PaginatedResultDto<T> {
@@ -209,6 +213,7 @@ export interface StatisticsSummaryDto {
   periodStart?: string;
   periodEnd?: string;
   severityBreakdown: SeverityBreakdownMapDto;
+  breakdown?: DynamicViolationBreakdownItemDto[];
 }
 
 export interface TrendItemDto {
@@ -219,8 +224,29 @@ export interface TrendItemDto {
   resolvedCount: number;
 }
 
+export interface DynamicViolationBreakdownItemDto {
+  category: RuleCategory | string;
+  code: string;
+  displayNameVi: string;
+  displayNameEn: string;
+  colorHex: string;
+  icon: string;
+  count: number;
+  confirmedCount: number;
+  resolvedCount: number;
+  falseAlarmCount: number;
+  percentage: number;
+  isArchived: boolean;
+}
+
 export interface ViolationTypeStatDto {
   violationType: string;
+  category?: RuleCategory | string;
+  displayNameVi?: string;
+  displayNameEn?: string;
+  colorHex?: string;
+  icon?: string;
+  isArchived?: boolean;
   count: number;
   percentage: number;
   severityBreakdown: {
@@ -409,6 +435,7 @@ export interface AiModelVersionDto {
   inputSize: string;
   status: AiModelVersionStatus | string;
   metrics?: Record<string, any> | null;
+  capabilities?: ModelCapabilityManifest | null;
   deployedAt?: string | null;
   createdAt: string;
   modelName?: string;
@@ -444,6 +471,7 @@ export interface CreateAiModelVersionDto {
   modelPath?: string;
   framework?: string;
   inputSize?: string;
+  capabilities?: ModelCapabilityManifest;
   metrics?: {
     precision?: number;
     recall?: number;
@@ -454,6 +482,10 @@ export interface CreateAiModelVersionDto {
     latencyMs?: number;
     [key: string]: any;
   };
+}
+
+export interface UpdateAiModelVersionCapabilitiesDto {
+  capabilities: ModelCapabilityManifest;
 }
 
 export interface ActiveModelVersionQueryDto {

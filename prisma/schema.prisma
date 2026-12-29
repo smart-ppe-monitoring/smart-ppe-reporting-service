@@ -55,8 +55,11 @@ model ReportGeneration {
 model ReportStatistic {
   id             String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   siteId         String   @map("site_id") @db.Uuid
+  zoneId         String?  @map("zone_id") @db.Uuid
   cameraId       String?  @map("camera_id") @db.Uuid
-  violationType  String   @map("violation_type") @db.VarChar(50)
+  modelVersionId String?  @map("model_version_id") @db.Uuid
+  ruleCategory   String?  @map("rule_category") @db.VarChar(30)
+  violationType  String   @map("violation_type") @db.VarChar(64)
   severity       String   @db.VarChar(30)
   statDate       DateTime @map("stat_date") @db.Date
   totalCount      Int      @default(0) @map("total_count")
@@ -67,6 +70,7 @@ model ReportStatistic {
   updatedAt      DateTime @updatedAt @map("updated_at")
 
   @@index([siteId, statDate])
+  @@index([siteId, statDate, ruleCategory])
   @@map("report_statistics")
 }
 
@@ -131,8 +135,9 @@ model AiModelVersion {
   framework  String    @default("PyTorch") @db.VarChar(50)
   inputSize  String    @default("640x640") @map("input_size") @db.VarChar(30)
   status     String    @default("DEVELOPMENT") @db.VarChar(30)
-  metrics    Json?
-  deployedAt DateTime? @map("deployed_at")
+  metrics      Json?
+  capabilities Json?
+  deployedAt   DateTime? @map("deployed_at")
   createdAt  DateTime  @default(now()) @map("created_at")
 
   model AiModel @relation(fields: [modelId], references: [id], onDelete: Cascade)

@@ -14,6 +14,12 @@ import {
   getVietnamDayRange,
 } from "../../common/helpers/date.helper";
 import {
+  DEFAULT_MODEL_CAPABILITIES,
+  ModelCapabilityManifest,
+  SafetyRuleCatalogItem,
+} from "../../common/constants/rule-catalog.constant";
+import { ruleCatalogClient } from "../../clients/rule-catalog.client";
+import {
   DashboardFilterDto,
   TrendsFilterDto,
   CameraStatsFilterDto,
@@ -3311,6 +3317,7 @@ export class ReportingRepository {
           inputSize: v.inputSize,
           status: v.status,
           metrics: v.metrics as any,
+          capabilities: ((v as any).capabilities as ModelCapabilityManifest | null) ?? DEFAULT_MODEL_CAPABILITIES,
           deployedAt: v.deployedAt?.toISOString() ?? null,
           createdAt: v.createdAt.toISOString(),
         })),
@@ -3348,6 +3355,7 @@ export class ReportingRepository {
         inputSize: v.inputSize,
         status: v.status,
         metrics: v.metrics as any,
+        capabilities: ((v as any).capabilities as ModelCapabilityManifest | null) ?? DEFAULT_MODEL_CAPABILITIES,
         deployedAt: v.deployedAt?.toISOString() ?? null,
         createdAt: v.createdAt.toISOString(),
       })),
@@ -3409,6 +3417,7 @@ export class ReportingRepository {
       inputSize: v.inputSize,
       status: v.status,
       metrics: v.metrics as any,
+      capabilities: ((v as any).capabilities as ModelCapabilityManifest | null) ?? DEFAULT_MODEL_CAPABILITIES,
       deployedAt: v.deployedAt?.toISOString() ?? null,
       createdAt: v.createdAt.toISOString(),
     };
@@ -3453,6 +3462,7 @@ export class ReportingRepository {
       inputSize: v.inputSize,
       status: v.status,
       metrics: v.metrics as any,
+      capabilities: ((v as any).capabilities as ModelCapabilityManifest | null) ?? DEFAULT_MODEL_CAPABILITIES,
       deployedAt: v.deployedAt?.toISOString() ?? null,
       createdAt: v.createdAt.toISOString(),
       ...(parentModel
@@ -3491,6 +3501,7 @@ export class ReportingRepository {
       inputSize: v.inputSize,
       status: v.status,
       metrics: v.metrics as any,
+      capabilities: ((v as any).capabilities as ModelCapabilityManifest | null) ?? DEFAULT_MODEL_CAPABILITIES,
       deployedAt: v.deployedAt?.toISOString() ?? null,
       createdAt: v.createdAt.toISOString(),
     };
@@ -3508,6 +3519,7 @@ export class ReportingRepository {
         framework: dto.framework || "PyTorch",
         inputSize: dto.inputSize || "640x640",
         metrics: dto.metrics ? (dto.metrics as any) : undefined,
+        capabilities: (dto.capabilities ?? DEFAULT_MODEL_CAPABILITIES) as any,
         status: AI_MODEL_VERSION_STATUS.DEVELOPMENT,
       },
     });
@@ -3521,6 +3533,30 @@ export class ReportingRepository {
       inputSize: v.inputSize,
       status: v.status,
       metrics: v.metrics as any,
+      capabilities: ((v as any).capabilities as ModelCapabilityManifest | null) ?? DEFAULT_MODEL_CAPABILITIES,
+      deployedAt: v.deployedAt?.toISOString() ?? null,
+      createdAt: v.createdAt.toISOString(),
+    };
+  }
+
+  async updateAiModelVersionCapabilities(
+    versionId: string,
+    capabilities: ModelCapabilityManifest,
+  ): Promise<AiModelVersionDto> {
+    const v = await this.prisma.aiModelVersion.update({
+      where: { id: versionId },
+      data: { capabilities: capabilities as any },
+    });
+    return {
+      id: v.id,
+      modelId: v.modelId,
+      version: v.version,
+      modelPath: v.modelPath,
+      framework: v.framework,
+      inputSize: v.inputSize,
+      status: v.status,
+      metrics: v.metrics as any,
+      capabilities: ((v as any).capabilities as ModelCapabilityManifest | null) ?? DEFAULT_MODEL_CAPABILITIES,
       deployedAt: v.deployedAt?.toISOString() ?? null,
       createdAt: v.createdAt.toISOString(),
     };
@@ -3611,6 +3647,7 @@ export class ReportingRepository {
         inputSize: updated.inputSize,
         status: updated.status,
         metrics: updated.metrics as any,
+        capabilities: ((updated as any).capabilities as ModelCapabilityManifest | null) ?? DEFAULT_MODEL_CAPABILITIES,
         deployedAt: updated.deployedAt?.toISOString() ?? null,
         createdAt: updated.createdAt.toISOString(),
       };
@@ -3690,6 +3727,43 @@ export class ReportingRepository {
         }).catch(() => []),
       ]);
 
+    const catalogMap: Map<string, SafetyRuleCatalogItem> = await ruleCatalogClient
+      .getCatalogMap()
+      .catch(() => new Map<string, SafetyRuleCatalogItem>());
+
+    const enrichedViolationsBreakdown = violationsBreakdown.map((row) => {
+      const code = row.violationType.trim().toUpperCase();
+      const meta = catalogMap.get(code);
+      return {
+        ...row,
+        category: meta?.category ?? (code === "RESTRICTED_AREA" ? "ZONE" : "PPE"),
+        displayNameVi:
+          meta?.displayNameVi ??
+          (code === "MULTI_VIOLATION" ? "Đa vi phạm" : code),
+        displayNameEn:
+          meta?.displayNameEn ??
+          (code === "MULTI_VIOLATION" ? "Multi-violation" : code),
+        colorHex: meta?.colorHex ?? "#64748b",
+        icon: meta?.icon ?? "ShieldAlert",
+        isArchived: meta?.isArchived ?? false,
+      };
+    });
+
+    const summaryBreakdown = enrichedViolationsBreakdown.map((item) => ({
+      category: item.category ?? "PPE",
+      code: item.violationType,
+      displayNameVi: item.displayNameVi ?? item.violationType,
+      displayNameEn: item.displayNameEn ?? item.violationType,
+      colorHex: item.colorHex ?? "#64748b",
+      icon: item.icon ?? "ShieldAlert",
+      count: item.count,
+      confirmedCount: 0,
+      resolvedCount: 0,
+      falseAlarmCount: 0,
+      percentage: item.percentage,
+      isArchived: Boolean(item.isArchived),
+    }));
+
     // SEC: Đảm bảo cách ly đa công trường (multi-tenant isolation) cho số liệu hiệu năng AI.
     // Ưu tiên danh sách camera thực tế của site (gồm cả camera 0 vi phạm), fallback về cameraRankings khi không có lookup.
     const siteCameraIds = new Set(
@@ -3715,8 +3789,11 @@ export class ReportingRepository {
         report.generatedAt instanceof Date
           ? report.generatedAt.toISOString()
           : String(report.generatedAt),
-      summary,
-      violationsBreakdown,
+      summary: {
+        ...summary,
+        breakdown: summaryBreakdown,
+      },
+      violationsBreakdown: enrichedViolationsBreakdown,
       cameraRankings,
       ...(callOptions?.zoneRankings ? { zoneRankings: callOptions.zoneRankings } : {}),
       trends,

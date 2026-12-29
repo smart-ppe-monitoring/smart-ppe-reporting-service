@@ -332,7 +332,14 @@ describe("Reporting Realtime Fallback, Pagination, MTTR & Export Fixes", () => {
     let fetchCount = 0;
     let forwardedAuth = "";
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (_url: any, init?: any) => {
+    globalThis.fetch = (async (url: any, init?: any) => {
+      const urlStr = String(url ?? "");
+      if (urlStr.includes("/safety-rules/internal/catalog")) {
+        return new Response(JSON.stringify({ success: true, data: [] }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       fetchCount++;
       forwardedAuth = init?.headers?.Authorization || "";
       return new Response(

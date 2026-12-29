@@ -502,6 +502,23 @@ export const createAiModelSchema = z.object({
 export const modelPathRegex =
   /^models\/(?!.*\.\.)[a-zA-Z0-9._\/-]+\.(pt|onnx)$/i;
 
+export const modelCapabilitySchema = z.object({
+  modelFamily: z.string().trim().min(1).max(64).default("YOLO11"),
+  task: z.string().trim().min(1).max(64).default("OBJECT_DETECTION"),
+  supportedClasses: z
+    .array(z.string().trim().min(1).max(64))
+    .min(1, "supportedClasses phải có ít nhất 1 lớp đối tượng")
+    .max(200),
+  supportedRuleCodes: z
+    .array(z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{1,63}$/))
+    .max(200)
+    .default([]),
+});
+
+export const updateAiModelVersionCapabilitiesSchema = z.object({
+  capabilities: modelCapabilitySchema,
+});
+
 export const createAiModelVersionSchema = z.object({
   version: z
     .string()
@@ -523,6 +540,7 @@ export const createAiModelVersionSchema = z.object({
     .trim()
     .regex(/^\d+x\d+$/i, "Kích thước đầu vào phải theo định dạng WxH (ví dụ: 640x640)")
     .default("640x640"),
+  capabilities: modelCapabilitySchema.optional(),
   metrics: z
     .record(
       z.string().max(64),

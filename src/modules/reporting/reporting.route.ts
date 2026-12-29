@@ -34,6 +34,7 @@ import {
   reportContentQuerySchema,
   createAiModelSchema,
   createAiModelVersionSchema,
+  updateAiModelVersionCapabilitiesSchema,
   activeModelVersionQuerySchema,
   ingestStatisticEventSchema,
   listPaginationQuerySchema,
@@ -369,6 +370,14 @@ aiModelRouter.post(
   validate(uuidParamSchema, "params"),
   validate(createAiModelVersionSchema, "body"),
   controller.createAiModelVersion,
+);
+
+aiModelRouter.patch(
+  "/:id/versions/:versionId/capabilities",
+  requirePermission(PERMISSIONS.PPE_MODEL_MANAGE),
+  validate(modelVersionParamSchema, "params"),
+  validate(updateAiModelVersionCapabilitiesSchema, "body"),
+  controller.updateAiModelVersionCapabilities,
 );
 
 aiModelRouter.patch(

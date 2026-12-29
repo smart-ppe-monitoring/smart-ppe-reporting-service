@@ -185,10 +185,14 @@ export class CsvReportEngine {
           item.severityBreakdown.MEDIUM +
           item.severityBreakdown.LOW +
           (item.severityBreakdown.NORMAL || 0);
+        const label =
+          item.displayNameVi && item.displayNameVi !== item.violationType
+            ? `${item.displayNameVi} (${item.violationType})`
+            : item.violationType;
         lines.push(
           this.row([
             index + 1,
-            item.violationType,
+            label,
             item.count,
             item.percentage,
             item.severityBreakdown.CRITICAL,

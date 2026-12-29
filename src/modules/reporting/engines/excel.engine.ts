@@ -218,7 +218,11 @@ export class ExcelReportEngine {
         const row = wsSummary.getRow(currentRow);
         row.getCell(1).value = index + 1;
         row.getCell(1).alignment = { horizontal: "center" };
-        row.getCell(2).value = ExcelReportEngine.sanitizeCell(item.violationType);
+        const violationLabel =
+          item.displayNameVi && item.displayNameVi !== item.violationType
+            ? `${item.displayNameVi} (${item.violationType})`
+            : item.violationType;
+        row.getCell(2).value = ExcelReportEngine.sanitizeCell(violationLabel);
         row.getCell(3).value = item.count;
         row.getCell(3).alignment = { horizontal: "right" };
         row.getCell(4).value = `${item.percentage}%`;
