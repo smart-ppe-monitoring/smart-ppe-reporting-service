@@ -1,36 +1,30 @@
-# Smart PPE Reporting & Analytics Microservice
+# smart-ppe-reporting-service
 
-Phân hệ Microservice báo cáo, thống kê và giám sát hiệu năng mô hình AI trong Hệ thống Giám sát Trang thiết bị Bảo hộ Lao động Thông minh (Smart PPE Monitoring System).
+Dynamic compliance statistics, scheduled/on-demand report generation (CSV, Excel, PDF), AI telemetry rollup, and AI Model Registry (`:8894` · `ppe_reporting_db`) for **Smart PPE Monitoring**.
 
-## 1. Thông tin tổng quan
-- **Cổng dịch vụ (Port)**: `:8894`
-- **Công nghệ**: Node.js, Express, TypeScript, Prisma ORM, PostgreSQL, Redis, Zod
-- **Tài liệu tham khảo**: `D08.pdf` (Mục 3.5 & Phân công nhiệm vụ đồ án)
-- **Kiến trúc**: Clean Architecture (`route -> validation -> controller -> service -> repository`)
+> Part of [`smart-ppe-monitoring`](https://github.com/smart-ppe-monitoring). See [`smart-ppe-infra`](https://github.com/smart-ppe-monitoring/smart-ppe-infra) ([Vietnamese overview](https://github.com/smart-ppe-monitoring/smart-ppe-infra/blob/develop/README.vi.md)) and [ADR-003: Data-Driven Safety Rule Catalog & 3-Tier Inheritance](https://github.com/smart-ppe-monitoring/smart-ppe-infra/blob/develop/docs/adr/003-data-driven-safety-rule-catalog-and-inheritance.md).
 
-## 2. Trách nhiệm nghiệp vụ
-- **Thống kê & KPI Dashboard** (`/api/v1/statistics/*`):
-  - Tổng số vi phạm, tỷ lệ tuân thủ theo công trường, khu vực, ca làm việc.
-  - Phân bố vi phạm theo loại PPE (mũ bảo hộ, áo phản quang, xâm nhập vùng cấm).
-  - Phân tích xu hướng theo thời gian (giờ, ngày, tuần, tháng).
-- **Mẫu báo cáo & Xuất báo cáo** (`/api/v1/reports/*`):
-  - Quản lý mẫu báo cáo an toàn lao động định kỳ.
-  - Sinh và xuất file báo cáo theo định dạng PDF, Excel cho Ban An toàn & Quản lý dự án.
-- **Giám sát mô hình AI & Telemetry** (`/api/v1/ai-models/*`):
-  - Theo dõi phiên bản mô hình phát hiện PPE (YOLOv8, ByteTrack).
-  - Giám sát độ chính xác (mAP, Precision, Recall), độ trễ suy luận (latency FPS) và phát hiện hiện tượng trôi dữ liệu (Data Drift).
+## Ownership & Responsibilities
 
-## 3. Chạy dịch vụ cục bộ
+- **Port / Database:** `:8894` · PostgreSQL 16 (`ppe_reporting_db`, Prisma ORM, native UUIDv7 PKs)
+- **Dynamic Analytics:** Aggregates compliance metrics dynamically by `(ruleCategory, violationType, zoneId, modelVersionId)` returning `breakdown[]` series enriched with catalog metadata.
+- **Export Engines:** Generates downloadable CSV, Excel, and PDF compliance reports with owner/admin anti-IDOR download authorization.
+- **AI Model Governance:** Manages `AiModelVersion` lifecycle and `capabilities` (`supportedClasses[]`, `supportedRuleCodes[]`) synced with Site Service and AI Worker.
+- **AI Telemetry:** Weighted P95/E2E latency rollup endpoints and internal daily aggregation hooks secured with `INTERNAL_SERVICE_TOKEN`.
+
+## Local Setup & Verification
+
 ```bash
-# Cài đặt thư viện
 pnpm install
-
-# Sinh Prisma Client
+cp .env.example .env
 pnpm run prisma:generate
+pnpm run db:migrate:deploy
+pnpm run db:seed
+pnpm dev
+```
 
-# Chạy migration
-pnpm run db:migrate
-
-# Khởi chạy chế độ phát triển
-pnpm run dev
+```bash
+pnpm exec tsc --noEmit
+pnpm run build
+pnpm test
 ```
