@@ -19,6 +19,8 @@ export interface InternalHttpResponse<T = any> {
   error?: string;
 }
 
+import { buildTraceHeaders } from "./trace-context.helper";
+
 export async function fetchInternalService<T = any>(
   url: string,
   options: InternalHttpRequestOptions = {},
@@ -28,10 +30,10 @@ export async function fetchInternalService<T = any>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const headers: Record<string, string> = {
+    const headers: Record<string, string> = buildTraceHeaders({
       Accept: "application/json",
       ...(options.headers || {}),
-    };
+    });
 
     let bodyStr: string | undefined;
     if (options.body !== undefined) {
